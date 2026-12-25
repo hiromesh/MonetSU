@@ -4,17 +4,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
@@ -44,14 +37,6 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <intent>
-            <action android:name="android.accessibilityservice.AccessibilityService" />
-        </intent>
-        <package android:name="moe.shizuku.privileged.api" />
-        <package android:name="com.rosan.dhizuku" />
-        <package android:name="com.monetcarlos.supermonet" />
-        <package android:name="com.omarea.vtools" />
-        <package android:name="me.piebridge.brevent" />
         <package android:name="com.topjohnwu.magisk" />
         <package android:name="me.weishu.kernelsu" />
         <package android:name="me.bmax.apatch" />
@@ -76,44 +61,13 @@
         <activity
             android:name=".MainActivity"
             android:banner="@drawable/ic_launcher"
-            android:exported="true" />
-        <activity-alias
-            android:name=".LauncherSystem"
-            android:exported="true"
-            android:icon="@drawable/ic_launcher"
-            android:targetActivity=".MainActivity">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherLight"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@drawable/ic_launcher_light"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherDark"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@drawable/ic_launcher_dark"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <receiver android:name=".LauncherIconPinnedReceiver" android:exported="false" />
-        <activity
-            android:name=".adb.AdbPairingTutorialActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:label="@string/adb_pairing" />
+        </activity>
+
         <activity
             android:name=".shell.ShellTutorialActivity"
             android:theme="@style/MonetSUSecondaryPage"
@@ -127,106 +81,35 @@
             android:name=".diagnostics.RuntimeLogsActivity"
             android:theme="@style/MonetSUSecondaryPage"
             android:exported="false" />
-        <receiver android:name=".dhizuku.MonetSUDeviceAdminReceiver"
-            android:exported="true"
-            android:permission="android.permission.BIND_DEVICE_ADMIN">
-            <meta-data android:name="android.app.device_admin" android:resource="@xml/monetsu_device_admin" />
-            <intent-filter>
-                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-            </intent-filter>
-        </receiver>
-        <provider android:name=".dhizuku.DhizukuOwnerProvider"
-            android:authorities="${applicationId}.dhizuku_server.provider"
-            android:exported="true" />
-        <activity android:name=".dhizuku.DhizukuGrantActivity"
-            android:excludeFromRecents="true"
-            android:theme="@style/GrantPermissions"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="${applicationId}.action.REQUEST_DHIZUKU_PERMISSION" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
-        <activity
-            android:name=".tools.DeviceOwnerActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <activity
-            android:name=".SecurityActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <activity
-            android:name=".tools.SystemToolsActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <activity
-            android:name=".tools.DebugPauseActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <service
-            android:name=".tools.DebugPauseService"
-            android:foregroundServiceType="specialUse"
-            android:exported="false">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-started foreground app debugging pause and restoration" />
-        </service>
-        <activity
-            android:name=".tools.AppControlsActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <activity
-            android:name=".tools.BackupActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <activity
-            android:name=".automation.AutomationActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <service
-            android:name=".starter.ServiceStatusNotification"
-            android:foregroundServiceType="specialUse"
-            android:exported="false">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled ongoing status and controls for the MonetSU service" />
-        </service>
-        <receiver
-            android:name=".automation.AutomationReceiver"
-            android:exported="true" />
-        <service
-            android:name=".automation.AutomationJob"
-            android:exported="true"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
-        <activity
-            android:name=".accessibility.AccessibilityModeActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
-        <service
-            android:name=".accessibility.MonetSUAccessibilityService"
-            android:label="@string/app_name"
-            android:exported="true"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/monetsu_accessibility_service" />
-        </service>
-        <service
-            android:name=".accessibility.AccessibilityWatchService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-selected accessibility service health monitoring without modifying grants" />
-        </service>
-        <activity
-            android:name=".accessibility.AccessibilityManagerActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:exported="false" />
         <activity
             android:name=".freeze.FreezeAppsActivity"
             android:theme="@style/MonetSUSecondaryPage"
             android:exported="false" />
+        <activity
+            android:name=".starter.StarterActivity"
+            android:theme="@style/MonetSUSecondaryPage"
+            android:label="@string/starter" />
+        <activity
+            android:name=".legacy.ShellRequestHandlerActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/GrantPermissions">
+            <intent-filter>
+                <action android:name="com.monetcarlos.monetsu.intent.action.REQUEST_BINDER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".starter.ServiceStatusNotification"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled ongoing status and controls for the MonetSU service" />
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.crash-files"
@@ -237,57 +120,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/monetsu_crash_paths" />
         </provider>
-        <activity
-            android:name=".starter.StarterActivity"
-            android:theme="@style/MonetSUSecondaryPage"
-            android:label="@string/starter" />
-        <activity
-            android:name=".authorization.RequestPermissionActivity"
-            android:directBootAware="true"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
-            android:theme="@style/GrantPermissions">
-            <intent-filter>
-                <action android:name="${applicationId}.intent.action.REQUEST_PERMISSION" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
-        <activity
-            android:name=".legacy.ShellRequestHandlerActivity"
-            android:directBootAware="true"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:theme="@style/GrantPermissions">
-            <intent-filter>
-                <action android:name="com.monetcarlos.monetsu.intent.action.REQUEST_BINDER" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
-        <service
-            android:name=".adb.AdbPairingService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="shortService" />
-
-        <service
-            android:name=".receiver.BootStartupJob"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
-
-        <receiver
-            android:name=".receiver.BootCompleteReceiver"
-            android:directBootAware="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
 
         <receiver
             android:name=".receiver.MonetSUReceiver"

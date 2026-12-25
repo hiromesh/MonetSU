@@ -155,17 +155,6 @@ public class MonetSUConfigManager extends ConfigManager {
         }
     }
 
-    synchronized boolean isAllowlistOnly() {
-        return config.allowlistOnly;
-    }
-
-    synchronized void setAllowlistOnly(boolean enabled) {
-        if (config.allowlistOnly != enabled) {
-            config.allowlistOnly = enabled;
-            scheduleWriteLocked();
-        }
-    }
-
     private void scheduleWriteLocked() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (HandlerKt.getWorkerHandler().hasCallbacks(mWriteRunner)) {

@@ -2,15 +2,12 @@
 package com.monetcarlos.monetsu.manager
 
 import android.os.Bundle
-import android.os.Binder
 import androidx.core.os.bundleOf
 import moe.shizuku.api.BinderContainer
 import com.monetcarlos.monetsu.manager.utils.Logger.LOGGER
 import com.monetcarlos.monetsu.MonetSU
 import com.monetcarlos.monetsu.MonetSUApiConstants.USER_SERVICE_ARG_TOKEN
 import com.monetcarlos.monetsu.MonetSUProvider
-import com.monetcarlos.monetsu.IOfflineStarter
-import com.monetcarlos.monetsu.manager.starter.OfflineAccess
 import com.monetcarlos.monetsu.server.ktx.workerHandler
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -30,54 +27,38 @@ class MonetSUManagerProvider : MonetSUProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (extras == null) return null
-        if (method == IOfflineStarter.PROVIDER_METHOD) {
-            if (Binder.getCallingUid() != 2000) return null
-            val binder = extras.getBinder(IOfflineStarter.EXTRA_BINDER) ?: return null
-            return bundleOf(IOfflineStarter.EXTRA_BINDER to OfflineAccess.receive(binder))
+        if (method != METHOD_SEND_USER_SERVICE) {
+            return super.call(method, arg, extras)
         }
+        return try {
+            extras.classLoader = BinderContainer::class.java.classLoader
+            val token = extras.getString(USER_SERVICE_ARG_TOKEN) ?: return null
+            val binder = extras.getParcelable<BinderContainer>(EXTRA_BINDER)?.binder ?: return null
 
-        return if (method == METHOD_SEND_USER_SERVICE) {
-            try {
-                extras.classLoader = BinderContainer::class.java.classLoader
-
-                val token = extras.getString(USER_SERVICE_ARG_TOKEN) ?: return null
-                val binder = extras.getParcelable<BinderContainer>(EXTRA_BINDER)?.binder ?: return null
-
-                val countDownLatch = CountDownLatch(1)
-                var reply: Bundle? = Bundle()
-
-                val listener = object : MonetSU.OnBinderReceivedListener {
-
-                    override fun onBinderReceived() {
-                        try {
-                            MonetSU.attachUserService(binder, bundleOf(
-                                USER_SERVICE_ARG_TOKEN to token
-                            ))
-                            reply!!.putParcelable(EXTRA_BINDER, BinderContainer(MonetSU.getBinder()))
-                        } catch (e: Throwable) {
-                            LOGGER.e(e, "attachUserService $token")
-                            reply = null
-                        }
-
-                        MonetSU.removeBinderReceivedListener(this)
-
-                        countDownLatch.countDown()
+            val countDownLatch = CountDownLatch(1)
+            var reply: Bundle? = Bundle()
+            val listener = object : MonetSU.OnBinderReceivedListener {
+                override fun onBinderReceived() {
+                    try {
+                        MonetSU.attachUserService(binder, bundleOf(USER_SERVICE_ARG_TOKEN to token))
+                        reply!!.putParcelable(EXTRA_BINDER, BinderContainer(MonetSU.getBinder()))
+                    } catch (e: Throwable) {
+                        LOGGER.e(e, "attachUserService $token")
+                        reply = null
                     }
+                    MonetSU.removeBinderReceivedListener(this)
+                    countDownLatch.countDown()
                 }
-
-                MonetSU.addBinderReceivedListenerSticky(listener, workerHandler)
-
-                return try {
-                    if (countDownLatch.await(5, TimeUnit.SECONDS)) reply else null
-                } finally {
-                    MonetSU.removeBinderReceivedListener(listener)
-                }
-            } catch (e: Throwable) {
-                LOGGER.e(e, "sendUserService")
-                null
             }
-        } else {
-            super.call(method, arg, extras)
+            MonetSU.addBinderReceivedListenerSticky(listener, workerHandler)
+            try {
+                if (countDownLatch.await(5, TimeUnit.SECONDS)) reply else null
+            } finally {
+                MonetSU.removeBinderReceivedListener(listener)
+            }
+        } catch (e: Throwable) {
+            LOGGER.e(e, "sendUserService")
+            null
         }
     }
 }

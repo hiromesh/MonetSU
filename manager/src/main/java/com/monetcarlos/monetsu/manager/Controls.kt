@@ -396,9 +396,7 @@ internal fun Switch(value: Boolean, title: String, optimistic: Boolean = true, t
 
 internal enum class DockTab(val page: Int, val label: Int, val icon: String) {
     HOME(0, R.string.ms_home, "home"),
-    APPS(1, R.string.ms_apps, "app_grid"),
-    PLUGINS(3, R.string.ms_tools_addons_tab, "plug"),
-    TERMINAL(4, R.string.ms_tools_terminal, "code"),
+    TERMINAL(1, R.string.ms_tools_terminal, "code"),
     SETTINGS(2, R.string.ms_settings, "gear"),
 }
 

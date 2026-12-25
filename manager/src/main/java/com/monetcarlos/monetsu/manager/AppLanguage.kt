@@ -16,13 +16,7 @@ import androidx.activity.ComponentActivity
 internal enum class AppLanguage(val tag: String, private val nativeName: String = "") {
     SYSTEM(""),
     CHINESE_SIMPLIFIED("zh-Hans", "简体中文"),
-    ENGLISH("en", "English"),
-    CHINESE_TRADITIONAL("zh-Hant", "繁體中文"),
-    TIBETAN("bo", "བོད་སྐད།"),
-    TURKISH("tr", "Türkçe"),
-    ARABIC("ar", "العربية"),
-    INDONESIAN("id", "Bahasa Indonesia"),
-    RUSSIAN("ru", "Русский");
+    ENGLISH("en", "English");
 
     fun displayName(systemLabel: String): String = nativeName.ifEmpty { systemLabel }
 
@@ -40,15 +34,10 @@ internal enum class AppLanguage(val tag: String, private val nativeName: String 
         fun current(context: Context): AppLanguage {
             return if (Build.VERSION.SDK_INT >= 33) {
                 val locale = context.getSystemService(LocaleManager::class.java).applicationLocales[0]
-                val directMatch = entries.firstOrNull { it.tag == locale?.toLanguageTag() }
-                directMatch ?: when (locale?.language) {
-                    "zh" -> if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) {
-                        CHINESE_TRADITIONAL
-                    } else {
-                        CHINESE_SIMPLIFIED
-                    }
-                    null -> SYSTEM
-                    else -> entries.firstOrNull { it.tag == locale.language } ?: SYSTEM
+                when (locale?.language) {
+                    "zh" -> CHINESE_SIMPLIFIED
+                    "en" -> ENGLISH
+                    else -> SYSTEM
                 }
             } else {
                 MonetSUSettings.initialize(context)
@@ -71,13 +60,6 @@ internal enum class AppLanguage(val tag: String, private val nativeName: String 
 }
 
 open class LocalizedActivity : ComponentActivity() {
-    internal val identity by lazy { IdentityProtection(this) }
-
-    override fun onDestroy() {
-        identity.dispose()
-        super.onDestroy()
-    }
-
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLanguage.localizedContext(newBase))
     }

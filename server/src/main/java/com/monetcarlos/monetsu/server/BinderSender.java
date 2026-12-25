@@ -31,7 +31,6 @@ public class BinderSender {
     private static final Logger LOGGER = new Logger("BinderSender");
 
     private static final String PERMISSION_MANAGER = "com.monetcarlos.monetsu.manager.permission.MANAGER";
-    private static final String PERMISSION = "moe.shizuku.manager.permission.API_V23";
 
     private static MonetSUService sMonetSUService;
 
@@ -163,9 +162,6 @@ public class BinderSender {
                     MonetSUService.sendBinderToManger(sMonetSUService, userId);
                     return;
                 }
-            } else if (ArraysKt.contains(pi.requestedPermissions, PERMISSION)) {
-                MonetSUService.sendBinderToUserApp(sMonetSUService, packageName, userId);
-                return;
             }
         }
     }
