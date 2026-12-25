@@ -39,8 +39,8 @@ private data class InstalledAppEntry(
 class SchedulerActivity : SubpageActivity() {
     private var binder by mutableStateOf<IBinder?>(null)
     private var status by mutableStateOf<SchedulerStatusView?>(null)
-    private var gamePackages by mutableStateOf<Set<String>>(emptySet())
-    private var gameCorePolicy by mutableStateOf(GameCorePolicy.BIG_TWO_MID)
+    private var gamePolicies by mutableStateOf<Map<String, GameCorePolicy>>(emptyMap())
+    private var editingPolicyPackage by mutableStateOf<String?>(null)
     private var installedApps by mutableStateOf<List<InstalledAppEntry>>(emptyList())
     private var loadingApps by mutableStateOf(false)
     private var savingGames by mutableStateOf(false)
@@ -56,7 +56,8 @@ class SchedulerActivity : SubpageActivity() {
     private val disconnected = MonetSU.OnBinderDeadListener {
         binder = null
         status = null
-        gamePackages = emptySet()
+        gamePolicies = emptyMap()
+        editingPolicyPackage = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,8 +98,7 @@ class SchedulerActivity : SubpageActivity() {
     private suspend fun refreshGames(live: IBinder) {
         try {
             val config = withContext(Dispatchers.IO) { SchedulerBridge.readConfig(live) }
-            gamePackages = config.gamePackages
-            gameCorePolicy = config.gameCorePolicy
+            gamePolicies = config.gamePolicies
             gamesError = null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -132,26 +132,38 @@ class SchedulerActivity : SubpageActivity() {
     }
 
     private fun toggleGamePackage(pkg: String) {
-        val next = LinkedHashSet(gamePackages)
-        if (!next.add(pkg)) next.remove(pkg)
-        persistConfig(next, gameCorePolicy)
+        val next = LinkedHashMap(gamePolicies)
+        if (next.containsKey(pkg)) {
+            next.remove(pkg)
+        } else {
+            next[pkg] = GameCorePolicy.BIG_TWO_MID
+        }
+        persistConfig(next)
     }
 
-    private fun selectCorePolicy(policy: GameCorePolicy) {
-        if (policy == gameCorePolicy) return
-        persistConfig(gamePackages, policy)
+    private fun setGamePolicy(pkg: String, policy: GameCorePolicy) {
+        val next = LinkedHashMap(gamePolicies)
+        next[pkg] = policy
+        editingPolicyPackage = null
+        persistConfig(next)
     }
 
-    private fun persistConfig(packages: Set<String>, corePolicy: GameCorePolicy) {
+    private fun removeGamePackage(pkg: String) {
+        val next = LinkedHashMap(gamePolicies)
+        next.remove(pkg)
+        editingPolicyPackage = null
+        persistConfig(next)
+    }
+
+    private fun persistConfig(policies: Map<String, GameCorePolicy>) {
         val live = binder?.takeIf { it.isBinderAlive } ?: return
         if (savingGames) return
         savingGames = true
         gamesError = null
         lifecycleScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { SchedulerBridge.saveConfig(live, packages, corePolicy) }
-                gamePackages = saved.gamePackages
-                gameCorePolicy = saved.gameCorePolicy
+                val saved = withContext(Dispatchers.IO) { SchedulerBridge.saveConfig(live, policies) }
+                gamePolicies = saved.gamePolicies
                 refreshStatus(live)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -189,7 +201,7 @@ class SchedulerActivity : SubpageActivity() {
             if (liveBinder != null && liveBinder.isBinderAlive) {
                 refreshStatus(liveBinder)
                 refreshGames(liveBinder)
-                loadInstalledApps(gamePackages)
+                loadInstalledApps(gamePolicies.keys)
             }
         }
         ScrollViewport { top, bottom ->
@@ -243,6 +255,11 @@ class SchedulerActivity : SubpageActivity() {
         if (showGamePicker && liveBinder != null) {
             GamePickerDialog(onDismiss = { showGamePicker = false })
         }
+        editingPolicyPackage?.let { pkg ->
+            if (liveBinder != null) {
+                GamePolicyDialog(pkg, onDismiss = { editingPolicyPackage = null })
+            }
+        }
     }
 
     @Composable
@@ -254,11 +271,11 @@ class SchedulerActivity : SubpageActivity() {
         )
         val ruleText = if (current.activePackage == null) {
             "—"
+        } else if (current.isGame) {
+            val policyLabel = current.activeGamePolicy?.let { stringResource(corePolicyLabelRes(it)) }
+            policyLabel ?: stringResource(R.string.ms_scheduler_rule_game)
         } else {
-            stringResource(
-                if (current.isGame) R.string.ms_scheduler_rule_game
-                else R.string.ms_scheduler_rule_normal
-            )
+            stringResource(R.string.ms_scheduler_rule_normal)
         }
         Block {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -285,7 +302,7 @@ class SchedulerActivity : SubpageActivity() {
     @Composable
     private fun GamesCard() {
         val labelsByPkg = remember(installedApps) { installedApps.associateBy({ it.pkg }, { it.name }) }
-        val sortedGames = remember(gamePackages) { gamePackages.sorted() }
+        val sortedGames = remember(gamePolicies) { gamePolicies.keys.sorted() }
         Block {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Label(stringResource(R.string.ms_scheduler_section_games, sortedGames.size), 17, weight = FontWeight.SemiBold)
@@ -294,17 +311,23 @@ class SchedulerActivity : SubpageActivity() {
                 } else {
                     sortedGames.forEach { pkg ->
                         val label = labelsByPkg[pkg] ?: pkg
-                        MetricRow(label, stringResource(R.string.ms_scheduler_rule_game))
+                        val policy = gamePolicies[pkg] ?: GameCorePolicy.BIG_TWO_MID
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(cardShape)
+                                .clickable(enabled = !savingGames) { editingPolicyPackage = pkg }
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Label(label, 15, weight = FontWeight.Medium)
+                                Label(pkg, 12, muted())
+                            }
+                            Label(stringResource(corePolicyLabelRes(policy)), 13, accent(), weight = FontWeight.SemiBold)
+                        }
                     }
                 }
-                Rule()
-                Label(stringResource(R.string.ms_scheduler_core_policy), 14, muted())
-                ChoiceOptions(
-                    options = GameCorePolicy.entries,
-                    selected = gameCorePolicy,
-                    label = { stringResource(corePolicyLabelRes(it)) },
-                    onSelect = ::selectCorePolicy,
-                )
                 gamesError?.let { Label(it, 13, muted()) }
                 Action(
                     stringResource(
@@ -320,13 +343,45 @@ class SchedulerActivity : SubpageActivity() {
     }
 
     @Composable
+    private fun GamePolicyDialog(pkg: String, onDismiss: () -> Unit) {
+        val labelsByPkg = remember(installedApps) { installedApps.associateBy({ it.pkg }, { it.name }) }
+        val selected = gamePolicies[pkg] ?: GameCorePolicy.BIG_TWO_MID
+        Dialog(onDismissRequest = onDismiss) {
+            val entrance = rememberDialogEntrance()
+            GlassDialogPanel(Modifier.dialogEntrance(entrance)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Label(labelsByPkg[pkg] ?: pkg, 20, weight = FontWeight.Bold)
+                    Label(pkg, 12, muted())
+                    Label(stringResource(R.string.ms_scheduler_core_policy), 14, muted())
+                    ChoiceOptions(
+                        options = GameCorePolicy.entries,
+                        selected = selected,
+                        label = { stringResource(corePolicyLabelRes(it)) },
+                        onSelect = { policy -> setGamePolicy(pkg, policy) },
+                    )
+                    Action(
+                        stringResource(R.string.ms_scheduler_games_remove),
+                        Modifier.fillMaxWidth(),
+                        danger = true,
+                        click = { removeGamePackage(pkg) },
+                    )
+                    Action(stringResource(R.string.ms_close), Modifier.fillMaxWidth(), click = onDismiss)
+                }
+            }
+        }
+    }
+
+    @Composable
     private fun GamePickerDialog(onDismiss: () -> Unit) {
         var search by remember { mutableStateOf("") }
         val filter = search.trim()
-        val visible = remember(installedApps, gamePackages, filter) {
+        val visible = remember(installedApps, gamePolicies, filter) {
             installedApps
                 .filter { filter.isEmpty() || it.name.contains(filter, ignoreCase = true) || it.pkg.contains(filter, ignoreCase = true) }
-                .sortedWith(compareByDescending<InstalledAppEntry> { it.pkg in gamePackages }.thenBy { it.name.lowercase() })
+                .sortedWith(compareByDescending<InstalledAppEntry> { gamePolicies.containsKey(it.pkg) }.thenBy { it.name.lowercase() })
         }
         Dialog(onDismissRequest = onDismiss) {
             val entrance = rememberDialogEntrance()
@@ -348,7 +403,8 @@ class SchedulerActivity : SubpageActivity() {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(visible, key = { it.pkg }) { app ->
-                                val isGame = app.pkg in gamePackages
+                                val policy = gamePolicies[app.pkg]
+                                val isGame = policy != null
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(cardShape)
@@ -363,11 +419,9 @@ class SchedulerActivity : SubpageActivity() {
                                         Label(app.pkg, 12, muted())
                                     }
                                     Label(
-                                        stringResource(
-                                            if (isGame) R.string.ms_scheduler_rule_game
-                                            else R.string.ms_scheduler_rule_normal
-                                        ),
-                                        13,
+                                        if (policy != null) stringResource(corePolicyLabelRes(policy))
+                                        else stringResource(R.string.ms_scheduler_rule_normal),
+                                        12,
                                         if (isGame) accent() else muted(),
                                         weight = FontWeight.SemiBold,
                                     )
@@ -478,6 +532,7 @@ class SchedulerActivity : SubpageActivity() {
         GameCorePolicy.PRIME_TWO_MID -> R.string.ms_scheduler_policy_prime_two_mid
         GameCorePolicy.BIG_TWO_MID -> R.string.ms_scheduler_policy_big_two_mid
         GameCorePolicy.PRIME_TWO_BIG -> R.string.ms_scheduler_policy_prime_two_big
+        GameCorePolicy.ALL_BIG -> R.string.ms_scheduler_policy_all_big
     }
 
     @Composable

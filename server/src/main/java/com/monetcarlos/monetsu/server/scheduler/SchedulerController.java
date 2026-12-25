@@ -205,7 +205,8 @@ public final class SchedulerController {
             return;
         }
         SchedulerConfig config = configManager.snapshot();
-        if (activePackage == null || !config.gamePackages.contains(activePackage)) {
+        SchedulerConfig.GameCorePolicy policy = activePackage == null ? null : config.gamePolicies.get(activePackage);
+        if (policy == null) {
             restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
             return;
         }
@@ -215,13 +216,13 @@ public final class SchedulerController {
                 && (temperatureC == null || temperatureC <= SchedulerConfig.GAME_RESUME_C);
         if (state == SchedulerState.GAME_ACTIVE && hot) {
             state = SchedulerState.THERMAL_GUARD;
-            String execError = applyGameExecutorLocked(config.gameCorePolicy);
+            String execError = applyGameExecutorLocked(policy);
             if (execError != null) {
                 lastError = execError;
             }
         } else if (state == SchedulerState.THERMAL_GUARD && cooled) {
             state = SchedulerState.GAME_ACTIVE;
-            String execError = applyGameExecutorLocked(config.gameCorePolicy);
+            String execError = applyGameExecutorLocked(policy);
             if (execError != null) {
                 lastError = execError;
             }
@@ -308,9 +309,10 @@ public final class SchedulerController {
     public synchronized SchedulerStatus statusSnapshot() {
         SchedulerConfig config = configManager.snapshot();
         SchedulerStatus status = new SchedulerStatus();
+        SchedulerConfig.GameCorePolicy activePolicy = activePackage == null ? null : config.gamePolicies.get(activePackage);
         status.state = state;
-        status.isGame = activePackage != null && config.gamePackages.contains(activePackage);
-        status.gameCorePolicy = config.gameCorePolicy;
+        status.isGame = activePolicy != null;
+        status.activeGamePolicy = activePolicy;
         status.activePackage = activePackage;
         status.activePid = activePid;
         status.activeUid = activeUid;
@@ -344,12 +346,13 @@ public final class SchedulerController {
     private void evaluateForegroundLocked(SchedulerConfig config) {
         cancelBoostLocked();
         String transitionError;
-        if (activePackage != null && config.gamePackages.contains(activePackage)) {
+        SchedulerConfig.GameCorePolicy policy = activePackage == null ? null : config.gamePolicies.get(activePackage);
+        if (policy != null) {
             transitionError = ensureGosDisabledLocked();
             boolean enterThermalGuard = thermalStatus >= SchedulerConfig.GAME_THERMAL_STATUS_TRIGGER
                     || (lastTemperatureC != null && lastTemperatureC >= SchedulerConfig.GAME_SOFT_LIMIT_C);
             state = enterThermalGuard ? SchedulerState.THERMAL_GUARD : SchedulerState.GAME_ACTIVE;
-            String execError = applyGameExecutorLocked(config.gameCorePolicy);
+            String execError = applyGameExecutorLocked(policy);
             if (transitionError == null) {
                 transitionError = execError;
             }
@@ -492,7 +495,7 @@ public final class SchedulerController {
             return null;
         }
         for (String candidate : packages) {
-            if (config.gamePackages.contains(candidate)) {
+            if (config.gamePolicies.containsKey(candidate)) {
                 return candidate;
             }
         }

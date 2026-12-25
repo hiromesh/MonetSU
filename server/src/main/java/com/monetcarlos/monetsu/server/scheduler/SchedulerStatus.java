@@ -13,8 +13,8 @@ public final class SchedulerStatus {
     @SerializedName("is_game")
     public boolean isGame;
 
-    @SerializedName("game_core_policy")
-    public SchedulerConfig.GameCorePolicy gameCorePolicy;
+    @SerializedName("active_game_policy")
+    public SchedulerConfig.GameCorePolicy activeGamePolicy;
 
     @SerializedName("active_package")
     public String activePackage;

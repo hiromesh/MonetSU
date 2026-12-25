@@ -209,11 +209,10 @@ public class SchedulerControllerTest {
         assertEquals(SchedulerConfig.GameCorePolicy.BIG_TWO_MID, executorPort.lastCorePolicy);
 
         SchedulerConfig switched = new SchedulerConfig();
-        switched.gameCorePolicy = SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG;
-        switched.gamePackages.add(GAME_PKG);
+        switched.gamePolicies.put(GAME_PKG, SchedulerConfig.GameCorePolicy.ALL_BIG);
         controller.updateConfigFromJson(SchedulerConfigManager.serialize(switched));
-        assertEquals(SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG, executorPort.lastCorePolicy);
-        assertEquals(SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG, controller.statusSnapshot().gameCorePolicy);
+        assertEquals(SchedulerConfig.GameCorePolicy.ALL_BIG, executorPort.lastCorePolicy);
+        assertEquals(SchedulerConfig.GameCorePolicy.ALL_BIG, controller.statusSnapshot().activeGamePolicy);
 
         controller.reportThermalStatus(1);
         assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
@@ -236,7 +235,7 @@ public class SchedulerControllerTest {
 
     private void markGame(String packageName) {
         SchedulerConfig config = new SchedulerConfig();
-        config.gamePackages.add(packageName);
+        config.gamePolicies.put(packageName, SchedulerConfig.GameCorePolicy.BIG_TWO_MID);
         controller.updateConfigFromJson(SchedulerConfigManager.serialize(config));
     }
 

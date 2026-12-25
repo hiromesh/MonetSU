@@ -133,6 +133,11 @@ static void test_affinity_and_top_cores() {
     assert(primary == prime);
     assert(secondary == big);
 
+    sched_compute_game_affinity_masks(top_app, little, mid, big, prime,
+                                      SCHED_CORE_ALL_BIG, &primary, &secondary);
+    assert(primary == big);
+    assert(secondary == big);
+
     sched_compute_game_affinity_masks(0b01100011ULL, little, mid, big, prime,
                                       SCHED_CORE_BIG_TWO_MID, &primary, &secondary);
     assert(primary == mid);

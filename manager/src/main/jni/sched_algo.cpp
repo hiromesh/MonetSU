@@ -162,6 +162,11 @@ void sched_compute_game_affinity_masks(uint64_t top_app_mask, uint64_t little_ma
         primary_alt = big_mask;
         secondary_pref = big_mask;
         secondary_alt = mid_mask;
+    } else if (policy == SCHED_CORE_ALL_BIG) {
+        primary_pref = big_mask;
+        primary_alt = mid_mask;
+        secondary_pref = big_mask;
+        secondary_alt = mid_mask;
     }
     // 严格与 top-app cpuset 取交集，首选集群不可用时退回备选高性能集群。
     *primary_mask_out = pick_mask_with_fallback(top_app_mask, primary_pref, primary_alt, little_mask);

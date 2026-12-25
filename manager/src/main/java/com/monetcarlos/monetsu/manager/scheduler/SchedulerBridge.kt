@@ -4,12 +4,12 @@ import android.os.IBinder
 import android.os.Parcel
 import com.monetcarlos.monetsu.MonetSUApiConstants
 import com.monetcarlos.monetsu.server.ServerConstants
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class SchedulerStatusView(
     val state: String,
     val isGame: Boolean,
+    val activeGamePolicy: GameCorePolicy?,
     val activePackage: String?,
     val activePid: Int,
     val screenInteractive: Boolean,
@@ -28,17 +28,17 @@ internal data class SchedulerStatusView(
 internal enum class GameCorePolicy(val wireName: String) {
     PRIME_TWO_MID("PRIME_TWO_MID"),
     BIG_TWO_MID("BIG_TWO_MID"),
-    PRIME_TWO_BIG("PRIME_TWO_BIG");
+    PRIME_TWO_BIG("PRIME_TWO_BIG"),
+    ALL_BIG("ALL_BIG");
 
     companion object {
-        fun fromWire(raw: String?): GameCorePolicy =
-            entries.firstOrNull { it.wireName == raw } ?: BIG_TWO_MID
+        fun fromWire(raw: String?): GameCorePolicy? =
+            entries.firstOrNull { it.wireName == raw }
     }
 }
 
 internal data class SchedulerConfigView(
-    val gamePackages: Set<String>,
-    val gameCorePolicy: GameCorePolicy,
+    val gamePolicies: Map<String, GameCorePolicy>,
 )
 
 internal data class GosDatabaseSummary(
@@ -57,6 +57,7 @@ internal object SchedulerBridge {
         return SchedulerStatusView(
             state = json.optString("state", "UNKNOWN"),
             isGame = json.optBoolean("is_game", false),
+            activeGamePolicy = if (json.isNull("active_game_policy")) null else GameCorePolicy.fromWire(json.optString("active_game_policy")),
             activePackage = if (json.isNull("active_package")) null else json.optString("active_package"),
             activePid = json.optInt("active_pid", -1),
             screenInteractive = json.optBoolean("screen_interactive", true),
@@ -130,11 +131,14 @@ internal object SchedulerBridge {
         return parseConfig(raw)
     }
 
-    fun saveConfig(binder: IBinder, packages: Set<String>, corePolicy: GameCorePolicy): SchedulerConfigView {
+    fun saveConfig(binder: IBinder, policies: Map<String, GameCorePolicy>): SchedulerConfigView {
+        val policyObj = JSONObject()
+        for ((pkg, policy) in policies.toSortedMap()) {
+            policyObj.put(pkg, policy.wireName)
+        }
         val payload = JSONObject()
             .put("version", CONFIG_VERSION)
-            .put("game_core_policy", corePolicy.wireName)
-            .put("game_packages", JSONArray(packages.sorted()))
+            .put("game_policies", policyObj)
             .toString()
         val raw = transactString(binder, ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_CONFIG, payload)
         return parseConfig(raw)
@@ -142,18 +146,16 @@ internal object SchedulerBridge {
 
     private fun parseConfig(raw: String): SchedulerConfigView {
         val json = JSONObject(raw)
-        val array = json.optJSONArray("game_packages")
-        val packages = LinkedHashSet<String>()
-        if (array != null) {
-            for (i in 0 until array.length()) {
-                val pkg = array.optString(i, "")
-                if (pkg.isNotBlank()) packages.add(pkg)
+        val result = LinkedHashMap<String, GameCorePolicy>()
+        val policiesObj = json.optJSONObject("game_policies")
+        if (policiesObj != null) {
+            val keys = policiesObj.keys().asSequence().toList().sorted()
+            for (pkg in keys) {
+                val policy = GameCorePolicy.fromWire(policiesObj.optString(pkg, "")) ?: continue
+                result[pkg] = policy
             }
         }
-        val policy = GameCorePolicy.fromWire(
-            if (json.isNull("game_core_policy")) null else json.optString("game_core_policy")
-        )
-        return SchedulerConfigView(packages, policy)
+        return SchedulerConfigView(result)
     }
 
     private fun transactString(binder: IBinder, code: Int, payload: String? = null): String {

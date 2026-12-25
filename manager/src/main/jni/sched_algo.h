@@ -49,7 +49,8 @@ static constexpr int SCHED_GAME_MAX_UCLAMP_MIN = 1024;
 enum SchedGameCorePolicy {
     SCHED_CORE_PRIME_TWO_MID = 0,
     SCHED_CORE_BIG_TWO_MID = 1,
-    SCHED_CORE_PRIME_TWO_BIG = 2
+    SCHED_CORE_PRIME_TWO_BIG = 2,
+    SCHED_CORE_ALL_BIG = 3
 };
 
 void sched_algo_reset(SchedAlgoState *state);

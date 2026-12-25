@@ -2,6 +2,10 @@ package com.monetcarlos.monetsu.server.scheduler;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.io.File;
 import java.io.IOException;
@@ -36,14 +40,7 @@ public final class SchedulerConfigManager {
     }
 
     public synchronized SchedulerConfig updateFromJson(String json) {
-        if (json == null || json.isBlank()) {
-            throw new IllegalArgumentException("配置 JSON 不能为空");
-        }
-        SchedulerConfig parsed = GSON.fromJson(json, SchedulerConfig.class);
-        if (parsed == null) {
-            throw new IllegalArgumentException("配置 JSON 解析结果为空");
-        }
-        parsed.validate();
+        SchedulerConfig parsed = parseJson(json);
         writeToDisk(parsed);
         current = parsed.copy();
         return snapshot();
@@ -53,10 +50,12 @@ public final class SchedulerConfigManager {
         if (json == null || json.isBlank()) {
             throw new IllegalArgumentException("配置 JSON 不能为空");
         }
-        SchedulerConfig parsed = GSON.fromJson(json, SchedulerConfig.class);
-        if (parsed == null) {
-            throw new IllegalArgumentException("配置 JSON 解析结果为空");
+        JsonElement rootElement = JsonParser.parseString(json);
+        if (!rootElement.isJsonObject()) {
+            throw new IllegalArgumentException("配置 JSON 必须为对象");
         }
+        JsonObject root = rootElement.getAsJsonObject();
+        SchedulerConfig parsed = parseObject(root);
         parsed.validate();
         return parsed;
     }
@@ -66,18 +65,48 @@ public final class SchedulerConfigManager {
         return GSON.toJson(config);
     }
 
+    private static SchedulerConfig parseObject(JsonObject root) {
+        // 兼容旧版按集合存储的 v2 配置，读入时迁移至逐游戏映射。
+        if (!root.has("game_policies") && root.has("game_packages")) {
+            SchedulerConfig migrated = new SchedulerConfig();
+            if (root.has("version") && !root.get("version").isJsonNull()) {
+                migrated.version = root.get("version").getAsInt();
+            }
+            SchedulerConfig.GameCorePolicy fallbackPolicy = SchedulerConfig.GameCorePolicy.BIG_TWO_MID;
+            if (root.has("game_core_policy")) {
+                JsonElement policyEl = root.get("game_core_policy");
+                if (policyEl.isJsonNull()) {
+                    throw new IllegalArgumentException("game_core_policy 不能为空");
+                }
+                fallbackPolicy = SchedulerConfig.GameCorePolicy.valueOf(policyEl.getAsString());
+            }
+            JsonElement pkgsEl = root.get("game_packages");
+            if (pkgsEl.isJsonNull() || !pkgsEl.isJsonArray()) {
+                throw new IllegalArgumentException("game_packages 必须为数组");
+            }
+            JsonArray pkgs = pkgsEl.getAsJsonArray();
+            for (JsonElement item : pkgs) {
+                if (item.isJsonNull()) {
+                    throw new IllegalArgumentException("游戏包名不能为空");
+                }
+                migrated.gamePolicies.put(item.getAsString(), fallbackPolicy);
+            }
+            return migrated;
+        }
+        SchedulerConfig parsed = GSON.fromJson(root, SchedulerConfig.class);
+        if (parsed == null) {
+            throw new IllegalArgumentException("配置 JSON 解析结果为空");
+        }
+        return parsed;
+    }
+
     private SchedulerConfig loadFromDisk() {
         if (Files.notExists(configPath)) {
             return new SchedulerConfig();
         }
         try {
             String raw = new String(Files.readAllBytes(configPath), StandardCharsets.UTF_8);
-            SchedulerConfig parsed = GSON.fromJson(raw, SchedulerConfig.class);
-            if (parsed == null) {
-                throw new IllegalStateException("调度配置文件为空: " + configPath);
-            }
-            parsed.validate();
-            return parsed;
+            return parseJson(raw);
         } catch (IOException error) {
             throw new IllegalStateException("读取调度配置失败: " + configPath, error);
         }

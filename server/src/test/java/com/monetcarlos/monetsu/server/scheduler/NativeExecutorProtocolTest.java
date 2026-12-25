@@ -20,6 +20,8 @@ public class NativeExecutorProtocolTest {
                 NativeExecutorProtocol.formatGame(1234, 10100, SchedulerConfig.GameCorePolicy.BIG_TWO_MID));
         assertEquals("GAME pid=1234 uid=10100 policy=2",
                 NativeExecutorProtocol.formatGame(1234, 10100, SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG));
+        assertEquals("GAME pid=1234 uid=10100 policy=3",
+                NativeExecutorProtocol.formatGame(1234, 10100, SchedulerConfig.GameCorePolicy.ALL_BIG));
         assertEquals("FRAME pid=1234 frame_ms=21.750",
                 NativeExecutorProtocol.formatFrame(1234, 21.75f));
         assertEquals("THERMAL temp_c=41.2 status=1",

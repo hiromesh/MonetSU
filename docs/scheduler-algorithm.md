@@ -9,7 +9,7 @@
 | 普通规则 | 包名不在游戏名单内 | 恢复 GOS 与节点限制，对前台进程施加 400 ms 的 `uclamp.min = 384` 启动脉冲后归零 |
 | 游戏规则 | 包名在游戏名单内 | 停用 GOS 并记录原状态；运行非对称帧时间反馈、关键线程亲和性收敛与双阈值温度保护 |
 
-两套规则的全部参数均为固定常量，配置持久化 `version = 2`、`game_core_policy`（默认 `BIG_TWO_MID`）与 `game_packages` 集合。高通 Adreno GPU 保持原生调频，避免强锁最低频引发休眠唤醒异常。
+两套规则的全部参数均为固定常量，配置持久化 `version = 2` 与 `game_policies` 映射（键为游戏包名，值为该游戏独立的核心策略，默认 `BIG_TWO_MID`）。高通 Adreno GPU 保持原生调频，避免强锁最低频引发休眠唤醒异常。
 
 ## 2. 整体控制流程
 
@@ -82,10 +82,11 @@ $$e = \frac{t_{\text{eff}}}{T_{\text{target}}} - 1$$
 ### 4.4 关键线程识别与亲和性收敛
 
 - 每次重扫描目标进程内耗时排名前 8 的线程，结合线程命名特征（如 `GLThread`、`UnityMain`、`RenderThread`、`GameThread`、`RHIThread`）以及亲和性掩码分布锁定 1–3 个关键渲染线程；排除出现次数最多的默认全核掩码以识别倾斜的核心集合。
-- 游戏规则支持三套关键线程核心策略（在管理界面切换后实时下发）：
+- 游戏规则按包名独立选择以下四套关键线程核心策略（在管理界面点击对应游戏即可切换并实时下发）：
   - `PRIME_TWO_MID`（超大核 + 2 中核）：第 1 个关键线程绑定 `prime_mask`（S24U 为 `cpu7` / `0x80`），其余最多 2 个绑定 `mid_mask`（`cpu5-6` / `0x60`）。
   - `BIG_TWO_MID`（大核 + 2 中核，默认）：第 1 个关键线程绑定 `big_mask`（`cpu2-4` / `0x1c`），其余最多 2 个绑定 `mid_mask`（`cpu5-6` / `0x60`）。
   - `PRIME_TWO_BIG`（超大核 + 2 大核）：第 1 个关键线程绑定 `prime_mask`（`cpu7` / `0x80`），其余最多 2 个绑定 `big_mask`（`cpu2-4` / `0x1c`）。
+  - `ALL_BIG`（全部大核）：全部已识别关键线程均绑定 `big_mask`（`cpu2-4` / `0x1c`）。
 - 若首选集群与 `top-app` 集合交集为空，依次退回至备选高性能集群与 `top_app_mask & ~little_mask`。
 - 所有 `sched_setaffinity` 目标掩码必须先与当前进程 `top-app` 的 `cpuset` 取交集，确保调用合法且不触发 `EINVAL`。
 

@@ -813,7 +813,7 @@ static bool handle_command(Daemon *d, int sock_fd, const char *line) {
         int pid = -1, uid = -1, policy = -1;
         if (!parse_int_arg(line, "pid=", &pid) || !parse_int_arg(line, "uid=", &uid)
             || !parse_int_arg(line, "policy=", &policy)
-            || pid <= 0 || policy < 0 || policy > 2) {
+            || pid <= 0 || policy < 0 || policy > 3) {
             return send_line(sock_fd, "ERR INVALID_ARGS\n");
         }
         if (d->target_pid != pid) {
