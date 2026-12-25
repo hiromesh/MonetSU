@@ -14,4 +14,12 @@ public class ServerConstants {
     public static final int BINDER_TRANSACTION_ROOT_DROPPED = 10004;
     public static final int BINDER_TRANSACTION_FREEZE_APPS = 10011;
     public static final int BINDER_TRANSACTION_SET_APP_FROZEN = 10012;
+    public static final int BINDER_TRANSACTION_SCHEDULER_STATUS = 10017;
+    public static final int BINDER_TRANSACTION_SCHEDULER_GET_CONFIG = 10018;
+    public static final int BINDER_TRANSACTION_SCHEDULER_SET_CONFIG = 10019;
+    public static final int BINDER_TRANSACTION_SCHEDULER_SET_SCREEN = 10020;
+    public static final int BINDER_TRANSACTION_SCHEDULER_REPORT_THERMAL = 10021;
+    public static final int BINDER_TRANSACTION_SCHEDULER_INSPECT_GOS = 10022;
+    public static final int BINDER_TRANSACTION_SCHEDULER_SET_GOS_ENABLED = 10023;
+    public static final int BINDER_TRANSACTION_SCHEDULER_RESTORE_ALL = 10024;
 }

@@ -42,10 +42,18 @@ import rikka.hidden.compat.PackageManagerApis;
 import rikka.hidden.compat.PermissionManagerApis;
 import rikka.hidden.compat.UserManagerApis;
 import rikka.rish.RishConfig;
+import com.google.gson.Gson;
 import com.monetcarlos.monetsu.MonetSUApiConstants;
 import com.monetcarlos.monetsu.RuntimeLog;
 import com.monetcarlos.monetsu.common.util.OsUtils;
 import com.monetcarlos.monetsu.server.api.IContentProviderUtils;
+import com.monetcarlos.monetsu.server.scheduler.ClockPort;
+import com.monetcarlos.monetsu.server.scheduler.ExecutorPort;
+import com.monetcarlos.monetsu.server.scheduler.GosBridge;
+import com.monetcarlos.monetsu.server.scheduler.GosSnapshot;
+import com.monetcarlos.monetsu.server.scheduler.SchedulerConfig;
+import com.monetcarlos.monetsu.server.scheduler.SchedulerConfigManager;
+import com.monetcarlos.monetsu.server.scheduler.SchedulerController;
 import com.monetcarlos.monetsu.server.util.HandlerUtil;
 import com.monetcarlos.monetsu.server.util.UserHandleCompat;
 
@@ -79,8 +87,10 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
 
     private final Handler mainHandler = new Handler(Looper.myLooper());
     private final MonetSUClientManager clientManager;
+    private final SchedulerController schedulerController;
     private final int managerAppId;
     private final String startupSession = UUID.randomUUID().toString();
+    private final Gson gson = new Gson();
 
     public MonetSUService() {
         super();
@@ -100,6 +110,14 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
         managerAppId = ai.uid;
 
         clientManager = getClientManager();
+        schedulerController = new SchedulerController(
+                new SchedulerConfigManager(),
+                new GosBridge(),
+                ExecutorPort.UNAVAILABLE,
+                PackageManagerApis::getPackagesForUidNoThrow,
+                ClockPort.system(),
+                OsUtils.getUid()
+        );
 
         final String installedApk = ai.sourceDir;
         ApkChangedObservers.start(installedApk, () -> {
@@ -113,7 +131,7 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
             }
         });
 
-        BinderSender.register(this);
+        BinderSender.register(this, schedulerController);
         mainHandler.post(this::sendBinderToManager);
     }
 
@@ -145,6 +163,7 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
     @Override
     public void exit() {
         enforceManagerPermission("exit");
+        schedulerController.restoreAll();
         RuntimeLog.add("Service stop requested");
         LOGGER.i("exit");
         System.exit(0);
@@ -280,7 +299,68 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
             }
             return true;
         }
+        if (code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_STATUS
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_GET_CONFIG
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_CONFIG
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_SCREEN
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_REPORT_THERMAL
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_INSPECT_GOS
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_GOS_ENABLED
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_RESTORE_ALL) {
+            return handleSchedulerTransaction(code, data, reply);
+        }
         return super.onTransact(code, data, reply, flags);
+    }
+
+    private boolean handleSchedulerTransaction(int code, Parcel data, Parcel reply) {
+        enforceManagerPermission("scheduler");
+        data.enforceInterface(MonetSUApiConstants.BINDER_DESCRIPTOR);
+        long identity = Binder.clearCallingIdentity();
+        try {
+            switch (code) {
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_STATUS -> {
+                    reply.writeNoException();
+                    reply.writeString(schedulerController.statusSnapshot().toJson());
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_GET_CONFIG -> {
+                    reply.writeNoException();
+                    reply.writeString(schedulerController.getConfigJson());
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_CONFIG -> {
+                    SchedulerConfig saved = schedulerController.updateConfigFromJson(data.readString());
+                    reply.writeNoException();
+                    reply.writeString(SchedulerConfigManager.serialize(saved));
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_SCREEN -> {
+                    schedulerController.onScreenInteractiveChanged(data.readBoolean());
+                    reply.writeNoException();
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_REPORT_THERMAL -> {
+                    schedulerController.reportThermal(data.readFloat(), data.readInt());
+                    reply.writeNoException();
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_INSPECT_GOS -> {
+                    GosSnapshot snapshot = schedulerController.inspectGosDatabase();
+                    reply.writeNoException();
+                    reply.writeString(gson.toJson(snapshot));
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_GOS_ENABLED -> {
+                    int state = schedulerController.setGosEnabled(data.readBoolean());
+                    reply.writeNoException();
+                    reply.writeInt(state);
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_RESTORE_ALL -> {
+                    schedulerController.restoreAll();
+                    reply.writeNoException();
+                }
+                default -> {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
     }
 
     void sendBinderToManager() {

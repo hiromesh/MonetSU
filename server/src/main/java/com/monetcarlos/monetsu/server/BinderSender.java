@@ -24,6 +24,7 @@ import rikka.hidden.compat.PackageManagerApis;
 import rikka.hidden.compat.PermissionManagerApis;
 import rikka.hidden.compat.adapter.ProcessObserverAdapter;
 import rikka.hidden.compat.adapter.UidObserverAdapter;
+import com.monetcarlos.monetsu.server.scheduler.SchedulerController;
 import com.monetcarlos.monetsu.server.util.Logger;
 
 public class BinderSender {
@@ -33,6 +34,7 @@ public class BinderSender {
     private static final String PERMISSION_MANAGER = "com.monetcarlos.monetsu.manager.permission.MANAGER";
 
     private static MonetSUService sMonetSUService;
+    private static SchedulerController sSchedulerController;
 
     private static class ProcessObserver extends ProcessObserverAdapter {
 
@@ -41,6 +43,10 @@ public class BinderSender {
         @Override
         public void onForegroundActivitiesChanged(int pid, int uid, boolean foregroundActivities) throws RemoteException {
             LOGGER.d("onForegroundActivitiesChanged: pid=%d, uid=%d, foregroundActivities=%s", pid, uid, foregroundActivities ? "true" : "false");
+
+            if (sSchedulerController != null) {
+                sSchedulerController.onForegroundChanged(pid, uid, foregroundActivities);
+            }
 
             synchronized (PID_LIST) {
                 if (PID_LIST.contains(pid) || !foregroundActivities) {
@@ -55,6 +61,10 @@ public class BinderSender {
         @Override
         public void onProcessDied(int pid, int uid) {
             LOGGER.d("onProcessDied: pid=%d, uid=%d", pid, uid);
+
+            if (sSchedulerController != null) {
+                sSchedulerController.onProcessDied(pid, uid);
+            }
 
             synchronized (PID_LIST) {
                 int index = PID_LIST.indexOf(pid);
@@ -166,8 +176,9 @@ public class BinderSender {
         }
     }
 
-    public static void register(MonetSUService monetService) {
+    public static void register(MonetSUService monetService, SchedulerController schedulerController) {
         sMonetSUService = monetService;
+        sSchedulerController = schedulerController;
 
         try {
             ActivityManagerApis.registerProcessObserver(new ProcessObserver());
