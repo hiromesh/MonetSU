@@ -294,7 +294,10 @@ static void probe_topology(Daemon *d) {
         qsort(d->cflm_freqs, d->cflm_freq_count, sizeof(int), compare_desc);
     }
 
-    d->sched_boost_fd = open("/proc/sys/kernel/sched_boost", O_RDWR | O_CLOEXEC);
+    d->sched_boost_fd = open("/proc/sys/walt/sched_boost", O_RDWR | O_CLOEXEC);
+    if (d->sched_boost_fd < 0) {
+        d->sched_boost_fd = open("/proc/sys/kernel/sched_boost", O_RDWR | O_CLOEXEC);
+    }
     d->gpu_busy_fd = open("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", O_RDONLY | O_CLOEXEC);
     d->gpu_max_fd = open("/sys/kernel/gpu/gpu_max_clock", O_RDWR | O_CLOEXEC);
     d->top_app_cpuset_fd = open("/dev/cpuset/top-app/cpus", O_RDONLY | O_CLOEXEC);

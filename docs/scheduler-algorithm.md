@@ -109,6 +109,6 @@ stateDiagram-v2
 以下任一事件发生时，执行器立即按启动快照完成完整回滚：
 
 - `cpufreq_max_limit` 写入 `-1` 释放用户空间限制。
-- `/proc/sys/kernel/sched_boost` 归零。
+- `/proc/sys/walt/sched_boost`（兼容旧内核 `/proc/sys/kernel/sched_boost`）归零。
 - 已修改线程的 `uclamp.min`、`uclamp.max` 与 `sched_setaffinity` 掩码恢复原值。
 - 由控制器停用的 `com.samsung.android.game.gos` 按进入前记录的状态还原。

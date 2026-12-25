@@ -22,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public final class SystemEventMonitor {
     private static final int TEMPERATURE_TYPE_SKIN = 3;
@@ -30,6 +31,7 @@ public final class SystemEventMonitor {
     private static final int DUMPSYS_TIMEOUT_SECONDS = 2;
     private static final int MAX_DUMPSYS_BYTES = 256 * 1024;
     private static final int MAX_EMPTY_LAYER_POLLS = 2;
+    private static final String DISPLAY_CALLBACK_DESCRIPTOR = "android.hardware.display.IDisplayManagerCallback";
     private static final String THERMAL_LISTENER_DESCRIPTOR = "android.os.IThermalStatusListener";
 
     private final SchedulerController controller;
@@ -116,12 +118,11 @@ public final class SystemEventMonitor {
                 throw new IllegalStateException("系统服务 display 不可用");
             }
             IDisplayManager displayManager = IDisplayManager.Stub.asInterface(displayBinder);
-            displayCallback = new IDisplayManagerCallback.Stub() {
-                @Override
-                public void onDisplayEvent(int displayId, int event) {
-                    submitTask(SystemEventMonitor.this::syncInteractiveState);
-                }
-            };
+            displayCallback = (IDisplayManagerCallback) createOneWayBinderProxy(
+                    DISPLAY_CALLBACK_DESCRIPTOR,
+                    "TRANSACTION_onDisplayEvent",
+                    data -> submitTask(SystemEventMonitor.this::syncInteractiveState)
+            );
             displayManager.registerCallback(displayCallback);
         } catch (ReflectiveOperationException | RemoteException | RuntimeException error) {
             controller.recordError("屏幕状态监听初始化失败: " + error.getMessage());
@@ -143,46 +144,12 @@ public final class SystemEventMonitor {
             getTemperatureValueMethod = temperatureClass.getMethod("getValue");
 
             Class<?> listenerInterface = Class.forName(THERMAL_LISTENER_DESCRIPTOR);
-            Class<?> listenerStub = Class.forName(THERMAL_LISTENER_DESCRIPTOR + "$Stub");
-            Field codeField = listenerStub.getDeclaredField("TRANSACTION_onStatusChange");
-            codeField.setAccessible(true);
-            int statusChangeCode = codeField.getInt(null);
-
-            Binder listenerBinder = new Binder() {
-                @Override
-                protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
-                    if (code == statusChangeCode) {
-                        data.enforceInterface(THERMAL_LISTENER_DESCRIPTOR);
+            thermalListenerProxy = createOneWayBinderProxy(
+                    THERMAL_LISTENER_DESCRIPTOR,
+                    "TRANSACTION_onStatusChange",
+                    data -> {
                         int status = data.readInt();
                         submitTask(() -> reportCurrentThermal(status));
-                        return true;
-                    }
-                    if (code == IBinder.INTERFACE_TRANSACTION) {
-                        reply.writeString(THERMAL_LISTENER_DESCRIPTOR);
-                        return true;
-                    }
-                    return super.onTransact(code, data, reply, flags);
-                }
-            };
-            listenerBinder.attachInterface(null, THERMAL_LISTENER_DESCRIPTOR);
-            thermalListenerProxy = Proxy.newProxyInstance(
-                    listenerInterface.getClassLoader(),
-                    new Class<?>[]{listenerInterface, IInterface.class},
-                    (proxy, method, args) -> {
-                        String name = method.getName();
-                        if ("asBinder".equals(name)) {
-                            return listenerBinder;
-                        }
-                        if ("equals".equals(name)) {
-                            return proxy == args[0];
-                        }
-                        if ("hashCode".equals(name)) {
-                            return System.identityHashCode(proxy);
-                        }
-                        if ("toString".equals(name)) {
-                            return "MonetSUThermalStatusListener";
-                        }
-                        throw new UnsupportedOperationException("未实现的方法: " + name);
                     }
             );
             serviceClass.getMethod("registerThermalStatusListener", listenerInterface)
@@ -192,6 +159,59 @@ public final class SystemEventMonitor {
         } catch (ReflectiveOperationException | RuntimeException error) {
             controller.recordError("热状态监听初始化失败: " + error.getMessage());
         }
+    }
+
+    private static Object createOneWayBinderProxy(
+            String descriptor,
+            String transactionFieldName,
+            Consumer<Parcel> onTargetTransaction
+    ) throws ReflectiveOperationException {
+        Class<?> iface = Class.forName(descriptor);
+        Class<?> stub = Class.forName(descriptor + "$Stub");
+        Field codeField = stub.getDeclaredField(transactionFieldName);
+        codeField.setAccessible(true);
+        int targetCode = codeField.getInt(null);
+
+        Binder binder = new Binder() {
+            @Override
+            protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+                if (code == targetCode) {
+                    data.enforceInterface(descriptor);
+                    onTargetTransaction.accept(data);
+                    return true;
+                }
+                if (code == IBinder.INTERFACE_TRANSACTION) {
+                    reply.writeString(descriptor);
+                    return true;
+                }
+                // 忽略高版本系统新增的单向回调事务，避免缺少抽象方法导致崩溃。
+                if (code >= IBinder.FIRST_CALL_TRANSACTION && code <= IBinder.LAST_CALL_TRANSACTION) {
+                    return true;
+                }
+                return super.onTransact(code, data, reply, flags);
+            }
+        };
+        binder.attachInterface(null, descriptor);
+        return Proxy.newProxyInstance(
+                iface.getClassLoader(),
+                new Class<?>[]{iface, IInterface.class},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("asBinder".equals(name)) {
+                        return binder;
+                    }
+                    if ("equals".equals(name)) {
+                        return proxy == args[0];
+                    }
+                    if ("hashCode".equals(name)) {
+                        return System.identityHashCode(proxy);
+                    }
+                    if ("toString".equals(name)) {
+                        return descriptor + "Proxy";
+                    }
+                    throw new UnsupportedOperationException("未实现的方法: " + name);
+                }
+        );
     }
 
     private void unregisterThermalListener() {
@@ -395,7 +415,7 @@ public final class SystemEventMonitor {
         int bestTier = Integer.MAX_VALUE;
         long bestPresentNs = 0L;
         for (String candidate : candidates) {
-            int tier = layerTier(candidate);
+            int tier = SurfaceFlingerLatencyParser.layerTier(candidate);
             if (tier > bestTier) {
                 break;
             }
@@ -413,16 +433,6 @@ public final class SystemEventMonitor {
             lastPresentTimeNs = bestPresentNs;
             emptyLayerPolls = 0;
         }
-    }
-
-    private static int layerTier(String layer) {
-        if (layer.startsWith("SurfaceView[") && layer.contains("(BLAST)")) {
-            return 0;
-        }
-        if (layer.startsWith("SurfaceView[")) {
-            return 1;
-        }
-        return 2;
     }
 
     private void resetFrameCache() {

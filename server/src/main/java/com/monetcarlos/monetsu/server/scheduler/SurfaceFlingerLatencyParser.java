@@ -36,11 +36,11 @@ public final class SurfaceFlingerLatencyParser {
             if (line.isEmpty() || shouldSkipLayer(line) || !containsPackageLayer(line, needle)) {
                 continue;
             }
-            if (line.startsWith("SurfaceView[") && line.contains("(BLAST)")) {
+            if (isSurfaceViewBlast(line)) {
                 blastSurfaceViews.add(line);
-            } else if (line.startsWith("SurfaceView[")) {
+            } else if (isSurfaceView(line)) {
                 surfaceViews.add(line);
-            } else if (line.startsWith(needle)) {
+            } else if (line.startsWith(needle) || line.startsWith("VRI-" + needle)) {
                 appWindows.add(0, line);
             } else {
                 appWindows.add(line);
@@ -116,6 +116,24 @@ public final class SurfaceFlingerLatencyParser {
         Collections.sort(sorted);
         int index = ((sorted.size() - 1) * 3) / 4;
         return sorted.get(index);
+    }
+
+    public static int layerTier(String layer) {
+        if (isSurfaceViewBlast(layer)) {
+            return 0;
+        }
+        if (isSurfaceView(layer)) {
+            return 1;
+        }
+        return 2;
+    }
+
+    private static boolean isSurfaceViewBlast(String line) {
+        return isSurfaceView(line) && line.contains("(BLAST)");
+    }
+
+    private static boolean isSurfaceView(String line) {
+        return line.startsWith("SurfaceView[") || line.contains(" SurfaceView[");
     }
 
     private static String unwrapLayerLine(String raw) {

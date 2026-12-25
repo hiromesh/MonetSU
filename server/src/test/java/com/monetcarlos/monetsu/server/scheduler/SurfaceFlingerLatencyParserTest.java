@@ -56,6 +56,28 @@ public class SurfaceFlingerLatencyParserTest {
     }
 
     @Test
+    public void recognizesAndroid17PrefixedSurfaceViewAndVriLayers() {
+        String listOutput = String.join("\n",
+                "RequestedLayerState{Background for 7971647 SurfaceView[com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity]@0#270885 parentId=270883 relativeParentId=270879 z=-2147483648}",
+                "RequestedLayerState{7971647 SurfaceView[com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity]@0#270883 parentId=270882 relativeParentId=270879 z=-2}",
+                "RequestedLayerState{7971647 SurfaceView[com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity]@0(BLAST)#270884 parentId=270883}",
+                "RequestedLayerState{d3f9b5e com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity#270878 parentId=270870}",
+                "RequestedLayerState{VRI-com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity$_28013#270879 parentId=270878}"
+        );
+
+        List<String> candidates = SurfaceFlingerLatencyParser.selectCandidateLayers(listOutput, "com.aligames.sgzzlb.aligames");
+        assertEquals(List.of(
+                "7971647 SurfaceView[com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity]@0(BLAST)#270884",
+                "7971647 SurfaceView[com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity]@0#270883",
+                "VRI-com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity$_28013#270879",
+                "d3f9b5e com.aligames.sgzzlb.aligames/com.ejoy2dx.s3client.S3Activity#270878"
+        ), candidates);
+        assertEquals(0, SurfaceFlingerLatencyParser.layerTier(candidates.get(0)));
+        assertEquals(1, SurfaceFlingerLatencyParser.layerTier(candidates.get(1)));
+        assertEquals(2, SurfaceFlingerLatencyParser.layerTier(candidates.get(2)));
+    }
+
+    @Test
     public void anchorsFirstSampleAndEmitsOnlySubsequentValidDeltas() {
         String initial = String.join("\n",
                 "16666666",
