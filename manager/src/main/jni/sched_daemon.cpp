@@ -141,8 +141,6 @@ struct ThreadTrack {
     int tid;
     uint64_t last_ticks;
     int64_t last_ts_ms;
-    int last_cpu;
-    int migrations;
     float util;
     uint64_t mask;
     char name[32];
@@ -180,11 +178,13 @@ struct Daemon {
     int cflm_max_fd = -1;
     int cflm_freqs[MAX_FREQS]{};
     int cflm_freq_count = 0;
+    int cflm_floor_step = 0;
     bool cflm_modified = false;
     int last_written_cflm = -1;
 
     int sched_boost_fd = -1;
     bool sched_boost_modified = false;
+    int orig_sched_boost = 0;
     int gpu_busy_fd = -1;
     int gpu_max_fd = -1;
     int top_app_cpuset_fd = -1;
@@ -292,6 +292,18 @@ static void probe_topology(Daemon *d) {
             while (*p && isdigit(static_cast<unsigned char>(*p))) p++;
         }
         qsort(d->cflm_freqs, d->cflm_freq_count, sizeof(int), compare_desc);
+        if (d->cflm_freq_count > 0) {
+            const int min_allowed_khz = static_cast<int>(d->cflm_freqs[0] * SCHED_GAME_CFLM_MIN_RATIO);
+            int floor_idx = 0;
+            for (int i = 0; i < d->cflm_freq_count; ++i) {
+                if (d->cflm_freqs[i] >= min_allowed_khz) {
+                    floor_idx = i;
+                } else {
+                    break;
+                }
+            }
+            d->cflm_floor_step = floor_idx;
+        }
     }
 
     d->sched_boost_fd = open("/proc/sys/walt/sched_boost", O_RDWR | O_CLOEXEC);
@@ -388,7 +400,9 @@ static void restore_all(Daemon *d) {
     d->saved_count = 0;
 
     if (d->sched_boost_modified && d->sched_boost_fd >= 0) {
-        write_fd_text(d->sched_boost_fd, "0\n");
+        char boost_buf[16];
+        snprintf(boost_buf, sizeof(boost_buf), "%d\n", d->orig_sched_boost);
+        write_fd_text(d->sched_boost_fd, boost_buf);
         d->sched_boost_modified = false;
     }
     if (d->cflm_modified && d->cflm_max_fd >= 0) {
@@ -445,7 +459,7 @@ static uint64_t read_top_app_mask(Daemon *d) {
     return d->all_cpu_mask;
 }
 
-static bool read_thread_stat(int pid, int tid, uint64_t *ticks, int *cpu, char *name, size_t name_size) {
+static bool read_thread_stat(int pid, int tid, uint64_t *ticks, char *name, size_t name_size) {
     char path[128];
     char buf[512];
     snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", pid, tid);
@@ -458,23 +472,20 @@ static bool read_thread_stat(int pid, int tid, uint64_t *ticks, int *cpu, char *
     memcpy(name, open_paren + 1, nlen);
     name[nlen] = '\0';
 
-    // 从最后一个右括号之后按字段解析 utime(14)、stime(15) 与 processor(39)。
+    // 从最后一个右括号之后按字段解析 utime(14) 与 stime(15)。
     char *p = close_paren + 2;
     int field = 3;
     uint64_t utime = 0;
     uint64_t stime = 0;
-    int processor = -1;
-    while (*p && field <= 39) {
+    while (*p && field <= 15) {
         while (*p == ' ') p++;
         if (!*p) break;
         if (field == 14) utime = strtoull(p, nullptr, 10);
         else if (field == 15) stime = strtoull(p, nullptr, 10);
-        else if (field == 39) processor = atoi(p);
         while (*p && *p != ' ') p++;
         field++;
     }
     *ticks = utime + stime;
-    *cpu = processor;
     return true;
 }
 
@@ -486,8 +497,7 @@ static bool is_render_name(const char *name) {
         || strstr(name, "RHIThread") != nullptr;
 }
 
-static void scan_critical_threads(Daemon *d, int64_t now_ms, int *heavy_migration) {
-    *heavy_migration = 0;
+static void scan_critical_threads(Daemon *d, int64_t now_ms) {
     if (d->target_pid <= 0) return;
     char task_dir_path[64];
     snprintf(task_dir_path, sizeof(task_dir_path), "/proc/%d/task", d->target_pid);
@@ -506,15 +516,13 @@ static void scan_critical_threads(Daemon *d, int64_t now_ms, int *heavy_migratio
         if (tid <= 0) continue;
 
         uint64_t ticks = 0;
-        int cpu = -1;
         char name[32]{};
-        if (!read_thread_stat(d->target_pid, tid, &ticks, &cpu, name, sizeof(name))) continue;
+        if (!read_thread_stat(d->target_pid, tid, &ticks, name, sizeof(name))) continue;
 
         ThreadTrack &nt = next_tracks[next_count++];
         nt.tid = tid;
         nt.last_ticks = ticks;
         nt.last_ts_ms = now_ms;
-        nt.last_cpu = cpu;
         memcpy(nt.name, name, sizeof(nt.name));
 
         for (int i = 0; i < d->track_count; ++i) {
@@ -523,7 +531,6 @@ static void scan_critical_threads(Daemon *d, int64_t now_ms, int *heavy_migratio
             if (dt > 0 && ticks >= d->tracks[i].last_ticks) {
                 nt.util = static_cast<float>(ticks - d->tracks[i].last_ticks) / (dt * ticks_per_ms);
             }
-            nt.migrations = d->tracks[i].migrations + (d->tracks[i].last_cpu != cpu && cpu >= 0 ? 1 : 0);
             break;
         }
 
@@ -573,7 +580,6 @@ static void scan_critical_threads(Daemon *d, int64_t now_ms, int *heavy_migratio
         const ThreadTrack &t = next_tracks[top_indices[i]];
         if (is_render_name(t.name)) {
             d->critical_tids[d->critical_tid_count++] = t.tid;
-            if (t.migrations >= 4) *heavy_migration = 1;
         }
     }
     for (int i = 0; i < top_count && d->critical_tid_count < 3; ++i) {
@@ -632,9 +638,8 @@ static int tick_loop(Daemon *d, int64_t now_ms) {
         return -1;
     }
 
-    int heavy_migration = 0;
     if (now_ms - d->last_thread_scan_ms >= 300) {
-        scan_critical_threads(d, now_ms, &heavy_migration);
+        scan_critical_threads(d, now_ms);
     }
     float temp_c = read_max_temp_c(d);
     read_gpu_busy(d);
@@ -648,22 +653,31 @@ static int tick_loop(Daemon *d, int64_t now_ms) {
     in.temp_c = temp_c;
     in.thermal_status = d->reported_thermal_status;
     in.freq_step_count = d->cflm_freq_count;
+    in.cflm_floor_step = d->cflm_floor_step;
 
     sched_algo_step_game(&d->algo_state, &in, &d->last_out);
     write_cflm_step(d, d->last_out.cflm_step_index);
 
     if (d->sched_boost_fd >= 0) {
         if (d->last_out.request_boost) {
+            if (!d->sched_boost_modified) {
+                char boost_buf[32];
+                d->orig_sched_boost = read_fd_text(d->sched_boost_fd, boost_buf, sizeof(boost_buf))
+                        ? atoi(boost_buf)
+                        : 0;
+            }
             if (write_fd_text(d->sched_boost_fd, "1\n")) d->sched_boost_modified = true;
         } else if (d->sched_boost_modified) {
-            write_fd_text(d->sched_boost_fd, "0\n");
+            char boost_buf[16];
+            snprintf(boost_buf, sizeof(boost_buf), "%d\n", d->orig_sched_boost);
+            write_fd_text(d->sched_boost_fd, boost_buf);
             d->sched_boost_modified = false;
         }
     }
 
     const uint64_t top_app_mask = read_top_app_mask(d);
     const uint64_t affinity_mask = sched_compute_game_affinity_mask(
-            top_app_mask, d->little_mask, d->prime_mask, heavy_migration);
+            top_app_mask, d->little_mask, d->mid_mask);
 
     for (int i = 0; i < d->critical_tid_count; ++i) {
         apply_thread_uclamp(d, d->critical_tids[i], d->last_out.uclamp_min);

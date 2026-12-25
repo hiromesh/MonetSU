@@ -36,8 +36,11 @@ flowchart LR
 | `SCHED_NORMAL_BOOST_UCLAMP` | `384` | 普通应用脉冲期间的 `uclamp.min` |
 | `SCHED_GAME_TARGET_FPS` | `60` | 游戏规则目标帧率 |
 | `SCHED_GAME_MARGIN_FPS` | `1.5` | 目标帧率裕度（目标帧周期约 `17.09` ms） |
-| `SCHED_GAME_SOFT_LIMIT_C` | `42.0` °C | 进入热保护的温度阈值 |
-| `SCHED_GAME_RESUME_C` | `39.0` °C | 退出热保护的恢复温度阈值 |
+| `SCHED_GAME_SOFT_LIMIT_C` | `42.0` °C | 进入热保护的表皮温度阈值 |
+| `SCHED_GAME_RESUME_C` | `39.0` °C | 退出热保护的表皮温度阈值 |
+| `SCHED_GAME_THERMAL_STATUS_TRIGGER` | `2` | 触发热保护的系统热状态（`THERMAL_STATUS_MODERATE`） |
+| `SCHED_GAME_CFLM_STEP_INTERVAL_MS` | `2000` ms | CFLM 上限升降档最小间隔 |
+| `SCHED_GAME_CFLM_MIN_RATIO` | `0.55` | CFLM 上限允许下调的最低频率比例 |
 | `SCHED_GAME_K_UP` | `450.0` | 算力不足时的升幅系数 |
 | `SCHED_GAME_K_DOWN` | `60.0` | 帧预算富余时的回落系数 |
 | `SCHED_GAME_DEADZONE` | `0.04` | 归一化误差死区 |
@@ -68,7 +71,7 @@ $$e = \frac{t_{\text{eff}}}{T_{\text{target}}} - 1$$
 
 - **单写者互斥**：游戏前台期间记录 `com.samsung.android.game.gos` 原始启用状态并执行停用，退出后按原状态还原，确保 CFLM 上限由单一控制器写入。
 - **常态放行**：在 `GAME_ACTIVE` 状态下释放 CFLM（写入 `-1`），定期回读校验写入结果。
-- **高温收敛**：系统 `thermal_status > 0` 或表皮温度（`TYPE_SKIN`）达到 `42.0°C` 时进入 `THERMAL_GUARD`：撤除 `sched_boost`，将 `uclamp.min` 限制至 `614` 并逐拍回落，同时按周期逐步下调 `cpufreq_max_limit`。仅当 `thermal_status == 0` 且表皮温度回落至 `39.0°C` 以下时恢复 `GAME_ACTIVE` 并逐步放开上限。
+- **高温收敛**：系统 `thermal_status >= 2`（`MODERATE`）或表皮温度（`TYPE_SKIN`）达到 `42.0°C` 时进入 `THERMAL_GUARD`：撤除 `sched_boost`（按进入前读取的原值还原），将 `uclamp.min` 限制至 `614` 并逐拍回落，同时每隔 `2000 ms` 最多下调一档 `cpufreq_max_limit`，最低不低于最高频的 `55%`。仅当 `thermal_status < 2` 且表皮温度回落至 `39.0°C` 以下时恢复 `GAME_ACTIVE`，并按 `2000 ms` 间隔逐档放开上限。
 
 ### 4.3 系统事件源
 
@@ -79,7 +82,7 @@ $$e = \frac{t_{\text{eff}}}{T_{\text{target}}} - 1$$
 ### 4.4 关键线程识别与亲和性收敛
 
 - 每次重扫描目标进程内耗时排名前 8 的线程，结合线程命名特征（如 `GLThread`、`UnityMain`、`RenderThread`、`GameThread`、`RHIThread`）以及亲和性掩码分布锁定 1–3 个关键渲染线程；排除出现次数最多的默认全核掩码以识别倾斜的核心集合。
-- 游戏规则默认将关键线程移出能效小核；若渲染线程持续跨核迁移（累计迁移次数达到 4 次）且存在超大核掩码，进一步收敛至超大核。
+- 游戏规则将关键线程默认绑定至中大核集合（`mid_mask & top_app_mask`，例如 S24U 的 `cpu2-6` / `0x7c`），并发分摊负载并避开小核与高功耗超大核；若设备无独立中大核集群，则退回至 `top_app_mask & ~little_mask`。
 - 所有 `sched_setaffinity` 目标掩码必须先与当前进程 `top-app` 的 `cpuset` 取交集，确保调用合法且不触发 `EINVAL`。
 
 ### 4.5 脉冲与采样节拍
@@ -99,8 +102,8 @@ stateDiagram-v2
     LAUNCH_BOOST --> IDLE: 400 ms 到期归零
     IDLE --> GAME_ACTIVE: 游戏进入前台
     LAUNCH_BOOST --> GAME_ACTIVE: 游戏进入前台
-    GAME_ACTIVE --> THERMAL_GUARD: 达到 42.0°C 或 thermal_status 大于 0
-    THERMAL_GUARD --> GAME_ACTIVE: 低于 39.0°C 且 thermal_status 等于 0
+    GAME_ACTIVE --> THERMAL_GUARD: 达到 42.0°C 或 thermal_status >= 2
+    THERMAL_GUARD --> GAME_ACTIVE: 低于 39.0°C 且 thermal_status < 2
     GAME_ACTIVE --> RESTORE: 离开前台、锁屏或进程退出
     THERMAL_GUARD --> RESTORE: 离开前台、锁屏或进程退出
     RESTORE --> IDLE: 全部节点与 GOS 还原完成

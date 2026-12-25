@@ -10,6 +10,7 @@ public final class SchedulerConfig {
     public static final int NORMAL_BOOST_MS = 400;
     public static final float GAME_SOFT_LIMIT_C = 42.0f;
     public static final float GAME_RESUME_C = 39.0f;
+    public static final int GAME_THERMAL_STATUS_TRIGGER = 2;
 
     @SerializedName("version")
     public int version = LATEST_VERSION;

@@ -18,19 +18,25 @@ void sched_algo_reset(SchedAlgoState *state) {
     state->uclamp_min = 0;
     state->thermal_guard = 0;
     state->cflm_step_index = 0;
+    state->last_cflm_step_ts_ms = 0;
     state->jank_streak = 0;
     state->boost_active = 0;
 }
 
 void sched_algo_step_game(SchedAlgoState *state, const SchedAlgoInput *input, SchedAlgoOutput *out) {
-    const int max_step = input->freq_step_count > 0 ? input->freq_step_count - 1 : 0;
+    const int hw_max_step = input->freq_step_count > 0 ? input->freq_step_count - 1 : 0;
+    const int max_step = (input->cflm_floor_step > 0 && input->cflm_floor_step < hw_max_step)
+            ? input->cflm_floor_step
+            : hw_max_step;
 
-    // 外环：系统热状态与双阈值温度回滞优先于游戏性能需求。
+    // 外环：系统热状态（MODERATE 及以上）与表皮双阈值回滞优先于游戏性能需求。
     if (!state->thermal_guard) {
-        if (input->thermal_status > 0 || input->temp_c >= SCHED_GAME_SOFT_LIMIT_C) {
+        if (input->thermal_status >= SCHED_GAME_THERMAL_STATUS_TRIGGER
+            || input->temp_c >= SCHED_GAME_SOFT_LIMIT_C) {
             state->thermal_guard = 1;
         }
-    } else if (input->thermal_status == 0 && input->temp_c <= SCHED_GAME_RESUME_C) {
+    } else if (input->thermal_status < SCHED_GAME_THERMAL_STATUS_TRIGGER
+               && input->temp_c <= SCHED_GAME_RESUME_C) {
         state->thermal_guard = 0;
     }
 
@@ -45,10 +51,16 @@ void sched_algo_step_game(SchedAlgoState *state, const SchedAlgoInput *input, Sc
         normalized_error = (effective_ms / target_ms) - 1.0f;
     }
 
+    const bool can_step_cflm = (state->last_cflm_step_ts_ms == 0)
+            || (input->now_ms - state->last_cflm_step_ts_ms >= SCHED_GAME_CFLM_STEP_INTERVAL_MS);
+
     if (state->thermal_guard) {
         state->boost_active = 0;
         state->jank_streak = 0;
-        state->cflm_step_index = clamp_int(state->cflm_step_index + 1, 0, max_step);
+        if (can_step_cflm && state->cflm_step_index < max_step) {
+            state->cflm_step_index = clamp_int(state->cflm_step_index + 1, 0, max_step);
+            state->last_cflm_step_ts_ms = input->now_ms;
+        }
         const int thermal_cap = static_cast<int>(SCHED_GAME_MAX_UCLAMP_MIN * 0.6f);
         if (state->uclamp_min > thermal_cap) {
             state->uclamp_min = thermal_cap;
@@ -59,13 +71,16 @@ void sched_algo_step_game(SchedAlgoState *state, const SchedAlgoInput *input, Sc
         out->request_boost = 0;
         out->thermal_guard = 1;
         out->cflm_step_index = state->cflm_step_index;
-        out->next_poll_ms = 100;
+        out->next_poll_ms = 250;
         out->normalized_error = normalized_error;
         return;
     }
 
-    if (state->cflm_step_index > 0) {
+    if (state->cflm_step_index > 0 && can_step_cflm) {
         state->cflm_step_index--;
+        state->last_cflm_step_ts_ms = input->now_ms;
+    } else if (state->cflm_step_index == 0) {
+        state->last_cflm_step_ts_ms = 0;
     }
 
     if (!input->has_frame_sample) {
@@ -114,15 +129,16 @@ void sched_algo_step_game(SchedAlgoState *state, const SchedAlgoInput *input, Sc
 }
 
 uint64_t sched_compute_game_affinity_mask(uint64_t top_app_mask, uint64_t little_mask,
-                                          uint64_t prime_mask, int heavy_migration) {
+                                          uint64_t mid_mask) {
     if (top_app_mask == 0) {
         return 0;
     }
-    const uint64_t desired = (heavy_migration && prime_mask != 0)
-            ? prime_mask
-            : (top_app_mask & ~little_mask);
-    // 严格与 top-app cpuset 取交集，避免 sched_setaffinity 返回 EINVAL。
-    return desired & top_app_mask;
+    // 严格与 top-app cpuset 取交集，优先绑定中大核集合，避开小核与高功耗超大核。
+    const uint64_t mid_intersection = mid_mask & top_app_mask;
+    if (mid_intersection != 0) {
+        return mid_intersection;
+    }
+    return top_app_mask & ~little_mask;
 }
 
 uint64_t sched_select_top_cores_mask(const uint64_t *thread_masks, int count) {

@@ -209,9 +209,9 @@ public final class SchedulerController {
             restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
             return;
         }
-        boolean hot = reportedThermalStatus > 0
+        boolean hot = reportedThermalStatus >= SchedulerConfig.GAME_THERMAL_STATUS_TRIGGER
                 || (temperatureC != null && temperatureC >= SchedulerConfig.GAME_SOFT_LIMIT_C);
-        boolean cooled = reportedThermalStatus == 0
+        boolean cooled = reportedThermalStatus < SchedulerConfig.GAME_THERMAL_STATUS_TRIGGER
                 && (temperatureC == null || temperatureC <= SchedulerConfig.GAME_RESUME_C);
         if (state == SchedulerState.GAME_ACTIVE && hot) {
             state = SchedulerState.THERMAL_GUARD;
@@ -345,7 +345,7 @@ public final class SchedulerController {
         String transitionError;
         if (activePackage != null && config.gamePackages.contains(activePackage)) {
             transitionError = ensureGosDisabledLocked();
-            boolean enterThermalGuard = thermalStatus > 0
+            boolean enterThermalGuard = thermalStatus >= SchedulerConfig.GAME_THERMAL_STATUS_TRIGGER
                     || (lastTemperatureC != null && lastTemperatureC >= SchedulerConfig.GAME_SOFT_LIMIT_C);
             state = enterThermalGuard ? SchedulerState.THERMAL_GUARD : SchedulerState.GAME_ACTIVE;
             String execError = applyGameExecutorLocked();

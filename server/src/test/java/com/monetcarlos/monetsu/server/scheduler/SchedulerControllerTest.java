@@ -124,11 +124,11 @@ public class SchedulerControllerTest {
         controller.reportThermal(40.0f, 0);
         assertEquals(SchedulerState.THERMAL_GUARD, controller.statusSnapshot().state);
 
-        // 降温至恢复阈值以下但系统 Thermal Status 仍大于 0 时继续保持。
-        controller.reportThermal(37.0f, 1);
+        // 降温至恢复阈值以下但系统 Thermal Status 仍达到 MODERATE（2）时继续保持。
+        controller.reportThermal(37.0f, 2);
         assertEquals(SchedulerState.THERMAL_GUARD, controller.statusSnapshot().state);
 
-        controller.reportThermal(SchedulerConfig.GAME_RESUME_C, 0);
+        controller.reportThermal(SchedulerConfig.GAME_RESUME_C, 1);
         assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
     }
 
@@ -207,10 +207,13 @@ public class SchedulerControllerTest {
         markGame(GAME_PKG);
         controller.onForegroundChanged(8001, 10100, true);
         controller.reportThermalStatus(1);
+        assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
+
+        controller.reportThermalStatus(2);
         SchedulerStatus guarded = controller.statusSnapshot();
         assertEquals(SchedulerState.THERMAL_GUARD, guarded.state);
         assertNull(guarded.lastTemperatureC);
-        assertEquals(1, executorPort.thermalStatusReports);
+        assertEquals(2, executorPort.thermalStatusReports);
 
         controller.reportThermalStatus(0);
         assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
