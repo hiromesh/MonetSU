@@ -589,6 +589,10 @@
     <string name="ms_scheduler_games_empty">All apps use the normal rule</string>
     <string name="ms_scheduler_games_manage">Manage games</string>
     <string name="ms_scheduler_games_saving">Saving…</string>
+    <string name="ms_scheduler_core_policy">Core policy</string>
+    <string name="ms_scheduler_policy_prime_two_mid">Prime + 2 Mid</string>
+    <string name="ms_scheduler_policy_big_two_mid">Big + 2 Mid</string>
+    <string name="ms_scheduler_policy_prime_two_big">Prime + 2 Big</string>
     <string name="ms_scheduler_section_topology">Hardware topology</string>
     <string name="ms_scheduler_section_telemetry">Live telemetry</string>
     <string name="ms_scheduler_section_gos">Samsung GOS</string>

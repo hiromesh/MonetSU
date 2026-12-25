@@ -128,17 +128,44 @@ void sched_algo_step_game(SchedAlgoState *state, const SchedAlgoInput *input, Sc
     out->normalized_error = normalized_error;
 }
 
-uint64_t sched_compute_game_affinity_mask(uint64_t top_app_mask, uint64_t little_mask,
-                                          uint64_t mid_mask) {
-    if (top_app_mask == 0) {
-        return 0;
+static uint64_t pick_mask_with_fallback(uint64_t top_app_mask, uint64_t preferred,
+                                        uint64_t alternate, uint64_t little_mask) {
+    if ((preferred & top_app_mask) != 0) {
+        return preferred & top_app_mask;
     }
-    // 严格与 top-app cpuset 取交集，优先绑定中大核集合，避开小核与高功耗超大核。
-    const uint64_t mid_intersection = mid_mask & top_app_mask;
-    if (mid_intersection != 0) {
-        return mid_intersection;
+    if ((alternate & top_app_mask) != 0) {
+        return alternate & top_app_mask;
     }
     return top_app_mask & ~little_mask;
+}
+
+void sched_compute_game_affinity_masks(uint64_t top_app_mask, uint64_t little_mask,
+                                       uint64_t mid_mask, uint64_t big_mask, uint64_t prime_mask,
+                                       SchedGameCorePolicy policy,
+                                       uint64_t *primary_mask_out, uint64_t *secondary_mask_out) {
+    if (top_app_mask == 0) {
+        *primary_mask_out = 0;
+        *secondary_mask_out = 0;
+        return;
+    }
+    uint64_t primary_pref = big_mask;
+    uint64_t primary_alt = mid_mask;
+    uint64_t secondary_pref = mid_mask;
+    uint64_t secondary_alt = big_mask;
+    if (policy == SCHED_CORE_PRIME_TWO_MID) {
+        primary_pref = prime_mask;
+        primary_alt = big_mask;
+        secondary_pref = mid_mask;
+        secondary_alt = big_mask;
+    } else if (policy == SCHED_CORE_PRIME_TWO_BIG) {
+        primary_pref = prime_mask;
+        primary_alt = big_mask;
+        secondary_pref = big_mask;
+        secondary_alt = mid_mask;
+    }
+    // 严格与 top-app cpuset 取交集，首选集群不可用时退回备选高性能集群。
+    *primary_mask_out = pick_mask_with_fallback(top_app_mask, primary_pref, primary_alt, little_mask);
+    *secondary_mask_out = pick_mask_with_fallback(top_app_mask, secondary_pref, secondary_alt, little_mask);
 }
 
 uint64_t sched_select_top_cores_mask(const uint64_t *thread_masks, int count) {

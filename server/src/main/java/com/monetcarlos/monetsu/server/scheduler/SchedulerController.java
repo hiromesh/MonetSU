@@ -215,13 +215,13 @@ public final class SchedulerController {
                 && (temperatureC == null || temperatureC <= SchedulerConfig.GAME_RESUME_C);
         if (state == SchedulerState.GAME_ACTIVE && hot) {
             state = SchedulerState.THERMAL_GUARD;
-            String execError = applyGameExecutorLocked();
+            String execError = applyGameExecutorLocked(config.gameCorePolicy);
             if (execError != null) {
                 lastError = execError;
             }
         } else if (state == SchedulerState.THERMAL_GUARD && cooled) {
             state = SchedulerState.GAME_ACTIVE;
-            String execError = applyGameExecutorLocked();
+            String execError = applyGameExecutorLocked(config.gameCorePolicy);
             if (execError != null) {
                 lastError = execError;
             }
@@ -310,6 +310,7 @@ public final class SchedulerController {
         SchedulerStatus status = new SchedulerStatus();
         status.state = state;
         status.isGame = activePackage != null && config.gamePackages.contains(activePackage);
+        status.gameCorePolicy = config.gameCorePolicy;
         status.activePackage = activePackage;
         status.activePid = activePid;
         status.activeUid = activeUid;
@@ -348,7 +349,7 @@ public final class SchedulerController {
             boolean enterThermalGuard = thermalStatus >= SchedulerConfig.GAME_THERMAL_STATUS_TRIGGER
                     || (lastTemperatureC != null && lastTemperatureC >= SchedulerConfig.GAME_SOFT_LIMIT_C);
             state = enterThermalGuard ? SchedulerState.THERMAL_GUARD : SchedulerState.GAME_ACTIVE;
-            String execError = applyGameExecutorLocked();
+            String execError = applyGameExecutorLocked(config.gameCorePolicy);
             if (transitionError == null) {
                 transitionError = execError;
             }
@@ -399,12 +400,12 @@ public final class SchedulerController {
         dispatchState(notify);
     }
 
-    private String applyGameExecutorLocked() {
+    private String applyGameExecutorLocked(SchedulerConfig.GameCorePolicy corePolicy) {
         if (!executorPort.isAvailable()) {
             return null;
         }
         try {
-            executorPort.applyGame(activePid, activeUid, activePackage);
+            executorPort.applyGame(activePid, activeUid, activePackage, corePolicy);
             return null;
         } catch (RuntimeException error) {
             return error.getMessage();

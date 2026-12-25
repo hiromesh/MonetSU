@@ -14,11 +14,11 @@ public final class NativeExecutorProtocol {
         return String.format(Locale.ROOT, "BOOST pid=%d uid=%d", pid, uid);
     }
 
-    public static String formatGame(int pid, int uid) {
-        if (pid <= 0) {
+    public static String formatGame(int pid, int uid, SchedulerConfig.GameCorePolicy corePolicy) {
+        if (pid <= 0 || corePolicy == null) {
             throw new IllegalArgumentException("GAME 参数非法");
         }
-        return String.format(Locale.ROOT, "GAME pid=%d uid=%d", pid, uid);
+        return String.format(Locale.ROOT, "GAME pid=%d uid=%d policy=%d", pid, uid, corePolicy.ordinal());
     }
 
     public static String formatFrame(int pid, float frameMs) {

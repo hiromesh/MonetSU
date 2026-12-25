@@ -111,12 +111,37 @@ static void test_thermal_hysteresis_and_cflm_steps() {
 
 static void test_affinity_and_top_cores() {
     const uint64_t little = 0b00000011ULL;
-    const uint64_t mid = 0b01111100ULL;
+    const uint64_t mid = 0b01100000ULL;
+    const uint64_t big = 0b00011100ULL;
+    const uint64_t prime = 0b10000000ULL;
     const uint64_t top_app = 0b11111111ULL;
+    uint64_t primary = 0;
+    uint64_t secondary = 0;
 
-    assert(sched_compute_game_affinity_mask(top_app, little, mid) == mid);
-    assert(sched_compute_game_affinity_mask(0b00011111ULL, little, mid) == 0b00011100ULL);
-    assert(sched_compute_game_affinity_mask(top_app, 0b00001111ULL, 0ULL) == 0b11110000ULL);
+    sched_compute_game_affinity_masks(top_app, little, mid, big, prime,
+                                      SCHED_CORE_PRIME_TWO_MID, &primary, &secondary);
+    assert(primary == prime);
+    assert(secondary == mid);
+
+    sched_compute_game_affinity_masks(top_app, little, mid, big, prime,
+                                      SCHED_CORE_BIG_TWO_MID, &primary, &secondary);
+    assert(primary == big);
+    assert(secondary == mid);
+
+    sched_compute_game_affinity_masks(top_app, little, mid, big, prime,
+                                      SCHED_CORE_PRIME_TWO_BIG, &primary, &secondary);
+    assert(primary == prime);
+    assert(secondary == big);
+
+    sched_compute_game_affinity_masks(0b01100011ULL, little, mid, big, prime,
+                                      SCHED_CORE_BIG_TWO_MID, &primary, &secondary);
+    assert(primary == mid);
+    assert(secondary == mid);
+
+    sched_compute_game_affinity_masks(top_app, 0b00001111ULL, 0ULL, 0ULL, 0ULL,
+                                      SCHED_CORE_PRIME_TWO_BIG, &primary, &secondary);
+    assert(primary == 0b11110000ULL);
+    assert(secondary == 0b11110000ULL);
 
     const uint64_t masks[5] = {0xFF, 0xFF, 0xFF, 0x80, 0x1C};
     assert(sched_select_top_cores_mask(masks, 5) == 0x9CULL);

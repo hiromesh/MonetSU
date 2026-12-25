@@ -173,6 +173,7 @@ struct Daemon {
     uint64_t all_cpu_mask = 0;
     uint64_t little_mask = 0;
     uint64_t mid_mask = 0;
+    uint64_t big_mask = 0;
     uint64_t prime_mask = 0;
 
     int cflm_max_fd = -1;
@@ -198,6 +199,7 @@ struct Daemon {
     int64_t last_thread_scan_ms = 0;
 
     ExecState exec_state = EXEC_IDLE;
+    SchedGameCorePolicy core_policy = SCHED_CORE_BIG_TWO_MID;
     int target_pid = -1;
     int target_uid = -1;
     int64_t boost_until_ms = 0;
@@ -257,22 +259,44 @@ static void probe_topology(Daemon *d) {
     }
 
     if (d->cluster_count > 0) {
-        int min_khz = d->clusters[0].max_freq_khz;
-        int max_khz = d->clusters[0].max_freq_khz;
-        for (int i = 1; i < d->cluster_count; ++i) {
-            if (d->clusters[i].max_freq_khz < min_khz) min_khz = d->clusters[i].max_freq_khz;
-            if (d->clusters[i].max_freq_khz > max_khz) max_khz = d->clusters[i].max_freq_khz;
-        }
+        int unique_freqs[MAX_CLUSTERS]{};
+        int unique_count = 0;
         for (int i = 0; i < d->cluster_count; ++i) {
-            const ClusterInfo &c = d->clusters[i];
-            if (max_khz == min_khz) {
-                d->mid_mask |= c.cpu_mask;
-            } else if (c.max_freq_khz == min_khz) {
-                d->little_mask |= c.cpu_mask;
-            } else if (c.max_freq_khz == max_khz) {
-                d->prime_mask |= c.cpu_mask;
-            } else {
-                d->mid_mask |= c.cpu_mask;
+            const int freq = d->clusters[i].max_freq_khz;
+            bool exists = false;
+            for (int j = 0; j < unique_count; ++j) {
+                if (unique_freqs[j] == freq) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                unique_freqs[unique_count++] = freq;
+            }
+        }
+        qsort(unique_freqs, unique_count, sizeof(int), compare_desc);
+
+        if (unique_count == 1) {
+            d->big_mask = d->all_cpu_mask;
+            d->mid_mask = d->all_cpu_mask;
+        } else {
+            for (int i = 0; i < d->cluster_count; ++i) {
+                const ClusterInfo &c = d->clusters[i];
+                if (c.max_freq_khz == unique_freqs[unique_count - 1]) {
+                    d->little_mask |= c.cpu_mask;
+                } else if (c.max_freq_khz == unique_freqs[0]) {
+                    d->prime_mask |= c.cpu_mask;
+                } else if (c.max_freq_khz == unique_freqs[1]) {
+                    d->big_mask |= c.cpu_mask;
+                } else {
+                    d->mid_mask |= c.cpu_mask;
+                }
+            }
+            if (d->big_mask == 0) {
+                d->big_mask = d->mid_mask != 0 ? d->mid_mask : d->prime_mask;
+            }
+            if (d->mid_mask == 0) {
+                d->mid_mask = d->big_mask;
             }
         }
     }
@@ -676,13 +700,17 @@ static int tick_loop(Daemon *d, int64_t now_ms) {
     }
 
     const uint64_t top_app_mask = read_top_app_mask(d);
-    const uint64_t affinity_mask = sched_compute_game_affinity_mask(
-            top_app_mask, d->little_mask, d->mid_mask);
+    uint64_t primary_mask = 0;
+    uint64_t secondary_mask = 0;
+    sched_compute_game_affinity_masks(
+            top_app_mask, d->little_mask, d->mid_mask, d->big_mask, d->prime_mask,
+            d->core_policy, &primary_mask, &secondary_mask);
 
     for (int i = 0; i < d->critical_tid_count; ++i) {
         apply_thread_uclamp(d, d->critical_tids[i], d->last_out.uclamp_min);
-        if (affinity_mask != 0) {
-            apply_thread_affinity(d, d->critical_tids[i], affinity_mask);
+        const uint64_t mask = (i == 0) ? primary_mask : secondary_mask;
+        if (mask != 0) {
+            apply_thread_affinity(d, d->critical_tids[i], mask);
         }
     }
     run_verify(d, now_ms);
@@ -749,10 +777,11 @@ static bool handle_command(Daemon *d, int sock_fd, const char *line) {
     }
     if (strcmp(line, "STATUS") == 0) {
         snprintf(reply, sizeof(reply),
-                 "OK state=%d pid=%d uclamp=%d boost=%d thermal_guard=%d cflm_khz=%d "
+                 "OK state=%d pid=%d core_policy=%d uclamp=%d boost=%d thermal_guard=%d cflm_khz=%d "
                  "temp_c=%.1f thermal_status=%d util_max=%.3f gpu_busy=%d override=%d tids=%d,%d,%d\n",
                  static_cast<int>(d->exec_state),
                  d->target_pid,
+                 static_cast<int>(d->core_policy),
                  d->last_out.uclamp_min,
                  d->last_out.request_boost,
                  d->last_out.thermal_guard,
@@ -781,8 +810,10 @@ static bool handle_command(Daemon *d, int sock_fd, const char *line) {
         return send_line(sock_fd, "OK\n");
     }
     if (strncmp(line, "GAME ", 5) == 0) {
-        int pid = -1, uid = -1;
-        if (!parse_int_arg(line, "pid=", &pid) || !parse_int_arg(line, "uid=", &uid) || pid <= 0) {
+        int pid = -1, uid = -1, policy = -1;
+        if (!parse_int_arg(line, "pid=", &pid) || !parse_int_arg(line, "uid=", &uid)
+            || !parse_int_arg(line, "policy=", &policy)
+            || pid <= 0 || policy < 0 || policy > 2) {
             return send_line(sock_fd, "ERR INVALID_ARGS\n");
         }
         if (d->target_pid != pid) {
@@ -790,6 +821,7 @@ static bool handle_command(Daemon *d, int sock_fd, const char *line) {
             d->target_pid = pid;
             d->target_uid = uid;
         }
+        d->core_policy = static_cast<SchedGameCorePolicy>(policy);
         d->exec_state = EXEC_GAME;
         tick_loop(d, monotonic_ms());
         return send_line(sock_fd, "OK\n");

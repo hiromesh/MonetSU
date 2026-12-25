@@ -25,6 +25,22 @@ internal data class SchedulerStatusView(
     val telemetry: Map<String, String>,
 )
 
+internal enum class GameCorePolicy(val wireName: String) {
+    PRIME_TWO_MID("PRIME_TWO_MID"),
+    BIG_TWO_MID("BIG_TWO_MID"),
+    PRIME_TWO_BIG("PRIME_TWO_BIG");
+
+    companion object {
+        fun fromWire(raw: String?): GameCorePolicy =
+            entries.firstOrNull { it.wireName == raw } ?: BIG_TWO_MID
+    }
+}
+
+internal data class SchedulerConfigView(
+    val gamePackages: Set<String>,
+    val gameCorePolicy: GameCorePolicy,
+)
+
 internal data class GosDatabaseSummary(
     val globalFields: Map<String, String>,
     val featureStates: Map<String, String>,
@@ -109,29 +125,35 @@ internal object SchedulerBridge {
         )
     }
 
-    fun readGamePackages(binder: IBinder): Set<String> {
+    fun readConfig(binder: IBinder): SchedulerConfigView {
         val raw = transactString(binder, ServerConstants.BINDER_TRANSACTION_SCHEDULER_GET_CONFIG)
-        return parseGamePackages(raw)
+        return parseConfig(raw)
     }
 
-    fun saveGamePackages(binder: IBinder, packages: Set<String>): Set<String> {
+    fun saveConfig(binder: IBinder, packages: Set<String>, corePolicy: GameCorePolicy): SchedulerConfigView {
         val payload = JSONObject()
             .put("version", CONFIG_VERSION)
+            .put("game_core_policy", corePolicy.wireName)
             .put("game_packages", JSONArray(packages.sorted()))
             .toString()
         val raw = transactString(binder, ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_CONFIG, payload)
-        return parseGamePackages(raw)
+        return parseConfig(raw)
     }
 
-    private fun parseGamePackages(raw: String): Set<String> {
+    private fun parseConfig(raw: String): SchedulerConfigView {
         val json = JSONObject(raw)
-        val array = json.optJSONArray("game_packages") ?: return emptySet()
-        val result = LinkedHashSet<String>()
-        for (i in 0 until array.length()) {
-            val pkg = array.optString(i, "")
-            if (pkg.isNotBlank()) result.add(pkg)
+        val array = json.optJSONArray("game_packages")
+        val packages = LinkedHashSet<String>()
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val pkg = array.optString(i, "")
+                if (pkg.isNotBlank()) packages.add(pkg)
+            }
         }
-        return result
+        val policy = GameCorePolicy.fromWire(
+            if (json.isNull("game_core_policy")) null else json.optString("game_core_policy")
+        )
+        return SchedulerConfigView(packages, policy)
     }
 
     private fun transactString(binder: IBinder, code: Int, payload: String? = null): String {

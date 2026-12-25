@@ -103,8 +103,8 @@ public final class NativeExecutorClient implements ExecutorPort {
     }
 
     @Override
-    public synchronized void applyGame(int pid, int uid, String packageName) {
-        sendCommandLocked(NativeExecutorProtocol.formatGame(pid, uid));
+    public synchronized void applyGame(int pid, int uid, String packageName, SchedulerConfig.GameCorePolicy corePolicy) {
+        sendCommandLocked(NativeExecutorProtocol.formatGame(pid, uid, corePolicy));
     }
 
     @Override

@@ -46,11 +46,19 @@ static constexpr float SCHED_GAME_K_DOWN = 60.0f;
 static constexpr float SCHED_GAME_DEADZONE = 0.04f;
 static constexpr int SCHED_GAME_MAX_UCLAMP_MIN = 1024;
 
+enum SchedGameCorePolicy {
+    SCHED_CORE_PRIME_TWO_MID = 0,
+    SCHED_CORE_BIG_TWO_MID = 1,
+    SCHED_CORE_PRIME_TWO_BIG = 2
+};
+
 void sched_algo_reset(SchedAlgoState *state);
 
 void sched_algo_step_game(SchedAlgoState *state, const SchedAlgoInput *input, SchedAlgoOutput *out);
 
-uint64_t sched_compute_game_affinity_mask(uint64_t top_app_mask, uint64_t little_mask,
-                                          uint64_t mid_mask);
+void sched_compute_game_affinity_masks(uint64_t top_app_mask, uint64_t little_mask,
+                                       uint64_t mid_mask, uint64_t big_mask, uint64_t prime_mask,
+                                       SchedGameCorePolicy policy,
+                                       uint64_t *primary_mask_out, uint64_t *secondary_mask_out);
 
 uint64_t sched_select_top_cores_mask(const uint64_t *thread_masks, int count);

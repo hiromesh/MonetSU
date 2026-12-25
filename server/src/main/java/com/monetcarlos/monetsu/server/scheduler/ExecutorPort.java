@@ -5,7 +5,7 @@ public interface ExecutorPort {
 
     void applyLaunchBoost(int pid, int uid);
 
-    void applyGame(int pid, int uid, String packageName);
+    void applyGame(int pid, int uid, String packageName, SchedulerConfig.GameCorePolicy corePolicy);
 
     void restoreAll();
 
@@ -41,7 +41,7 @@ public interface ExecutorPort {
         }
 
         @Override
-        public void applyGame(int pid, int uid, String packageName) {
+        public void applyGame(int pid, int uid, String packageName, SchedulerConfig.GameCorePolicy corePolicy) {
             throw new IllegalStateException("原生调度执行器尚未连接");
         }
 

@@ -588,6 +588,10 @@
     <string name="ms_scheduler_games_empty">全部应用按普通规则调度</string>
     <string name="ms_scheduler_games_manage">管理游戏</string>
     <string name="ms_scheduler_games_saving">正在保存…</string>
+    <string name="ms_scheduler_core_policy">核心策略</string>
+    <string name="ms_scheduler_policy_prime_two_mid">超大核 + 2 中核</string>
+    <string name="ms_scheduler_policy_big_two_mid">大核 + 2 中核</string>
+    <string name="ms_scheduler_policy_prime_two_big">超大核 + 2 大核</string>
     <string name="ms_scheduler_section_topology">硬件拓扑</string>
     <string name="ms_scheduler_section_telemetry">实时遥测</string>
     <string name="ms_scheduler_section_gos">三星游戏优化服务</string>

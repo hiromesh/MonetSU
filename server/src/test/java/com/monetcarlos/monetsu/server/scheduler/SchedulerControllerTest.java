@@ -206,6 +206,15 @@ public class SchedulerControllerTest {
 
         markGame(GAME_PKG);
         controller.onForegroundChanged(8001, 10100, true);
+        assertEquals(SchedulerConfig.GameCorePolicy.BIG_TWO_MID, executorPort.lastCorePolicy);
+
+        SchedulerConfig switched = new SchedulerConfig();
+        switched.gameCorePolicy = SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG;
+        switched.gamePackages.add(GAME_PKG);
+        controller.updateConfigFromJson(SchedulerConfigManager.serialize(switched));
+        assertEquals(SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG, executorPort.lastCorePolicy);
+        assertEquals(SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG, controller.statusSnapshot().gameCorePolicy);
+
         controller.reportThermalStatus(1);
         assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
 
@@ -262,6 +271,7 @@ public class SchedulerControllerTest {
     private static final class RecordingExecutorPort implements ExecutorPort {
         int launchBoostCalls;
         int applyGameCalls;
+        SchedulerConfig.GameCorePolicy lastCorePolicy;
         int restoreCalls;
         int frameSamples;
         int thermalReports;
@@ -279,8 +289,9 @@ public class SchedulerControllerTest {
         }
 
         @Override
-        public void applyGame(int pid, int uid, String packageName) {
+        public void applyGame(int pid, int uid, String packageName, SchedulerConfig.GameCorePolicy corePolicy) {
             applyGameCalls++;
+            lastCorePolicy = corePolicy;
         }
 
         @Override

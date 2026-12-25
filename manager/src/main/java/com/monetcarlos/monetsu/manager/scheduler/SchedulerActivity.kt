@@ -40,6 +40,7 @@ class SchedulerActivity : SubpageActivity() {
     private var binder by mutableStateOf<IBinder?>(null)
     private var status by mutableStateOf<SchedulerStatusView?>(null)
     private var gamePackages by mutableStateOf<Set<String>>(emptySet())
+    private var gameCorePolicy by mutableStateOf(GameCorePolicy.BIG_TWO_MID)
     private var installedApps by mutableStateOf<List<InstalledAppEntry>>(emptyList())
     private var loadingApps by mutableStateOf(false)
     private var savingGames by mutableStateOf(false)
@@ -95,7 +96,9 @@ class SchedulerActivity : SubpageActivity() {
 
     private suspend fun refreshGames(live: IBinder) {
         try {
-            gamePackages = withContext(Dispatchers.IO) { SchedulerBridge.readGamePackages(live) }
+            val config = withContext(Dispatchers.IO) { SchedulerBridge.readConfig(live) }
+            gamePackages = config.gamePackages
+            gameCorePolicy = config.gameCorePolicy
             gamesError = null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -129,15 +132,26 @@ class SchedulerActivity : SubpageActivity() {
     }
 
     private fun toggleGamePackage(pkg: String) {
-        val live = binder?.takeIf { it.isBinderAlive } ?: return
-        if (savingGames) return
         val next = LinkedHashSet(gamePackages)
         if (!next.add(pkg)) next.remove(pkg)
+        persistConfig(next, gameCorePolicy)
+    }
+
+    private fun selectCorePolicy(policy: GameCorePolicy) {
+        if (policy == gameCorePolicy) return
+        persistConfig(gamePackages, policy)
+    }
+
+    private fun persistConfig(packages: Set<String>, corePolicy: GameCorePolicy) {
+        val live = binder?.takeIf { it.isBinderAlive } ?: return
+        if (savingGames) return
         savingGames = true
         gamesError = null
         lifecycleScope.launch {
             try {
-                gamePackages = withContext(Dispatchers.IO) { SchedulerBridge.saveGamePackages(live, next) }
+                val saved = withContext(Dispatchers.IO) { SchedulerBridge.saveConfig(live, packages, corePolicy) }
+                gamePackages = saved.gamePackages
+                gameCorePolicy = saved.gameCorePolicy
                 refreshStatus(live)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -283,6 +297,14 @@ class SchedulerActivity : SubpageActivity() {
                         MetricRow(label, stringResource(R.string.ms_scheduler_rule_game))
                     }
                 }
+                Rule()
+                Label(stringResource(R.string.ms_scheduler_core_policy), 14, muted())
+                ChoiceOptions(
+                    options = GameCorePolicy.entries,
+                    selected = gameCorePolicy,
+                    label = { stringResource(corePolicyLabelRes(it)) },
+                    onSelect = ::selectCorePolicy,
+                )
                 gamesError?.let { Label(it, 13, muted()) }
                 Action(
                     stringResource(
@@ -450,6 +472,12 @@ class SchedulerActivity : SubpageActivity() {
             Label(label, 14, muted())
             Label(value, 14, weight = FontWeight.Medium)
         }
+    }
+
+    private fun corePolicyLabelRes(policy: GameCorePolicy): Int = when (policy) {
+        GameCorePolicy.PRIME_TWO_MID -> R.string.ms_scheduler_policy_prime_two_mid
+        GameCorePolicy.BIG_TWO_MID -> R.string.ms_scheduler_policy_big_two_mid
+        GameCorePolicy.PRIME_TWO_BIG -> R.string.ms_scheduler_policy_prime_two_big
     }
 
     @Composable

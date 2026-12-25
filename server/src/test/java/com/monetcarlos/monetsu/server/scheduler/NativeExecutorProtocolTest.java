@@ -14,8 +14,12 @@ public class NativeExecutorProtocolTest {
     public void formatsControlCommandsDeterministically() {
         assertEquals("BOOST pid=1234 uid=10100",
                 NativeExecutorProtocol.formatBoost(1234, 10100));
-        assertEquals("GAME pid=1234 uid=10100",
-                NativeExecutorProtocol.formatGame(1234, 10100));
+        assertEquals("GAME pid=1234 uid=10100 policy=0",
+                NativeExecutorProtocol.formatGame(1234, 10100, SchedulerConfig.GameCorePolicy.PRIME_TWO_MID));
+        assertEquals("GAME pid=1234 uid=10100 policy=1",
+                NativeExecutorProtocol.formatGame(1234, 10100, SchedulerConfig.GameCorePolicy.BIG_TWO_MID));
+        assertEquals("GAME pid=1234 uid=10100 policy=2",
+                NativeExecutorProtocol.formatGame(1234, 10100, SchedulerConfig.GameCorePolicy.PRIME_TWO_BIG));
         assertEquals("FRAME pid=1234 frame_ms=21.750",
                 NativeExecutorProtocol.formatFrame(1234, 21.75f));
         assertEquals("THERMAL temp_c=41.2 status=1",
@@ -27,7 +31,8 @@ public class NativeExecutorProtocolTest {
     @Test
     public void rejectsInvalidCommandArguments() {
         assertThrows(IllegalArgumentException.class, () -> NativeExecutorProtocol.formatBoost(0, 1000));
-        assertThrows(IllegalArgumentException.class, () -> NativeExecutorProtocol.formatGame(-1, 1000));
+        assertThrows(IllegalArgumentException.class, () -> NativeExecutorProtocol.formatGame(-1, 1000, SchedulerConfig.GameCorePolicy.BIG_TWO_MID));
+        assertThrows(IllegalArgumentException.class, () -> NativeExecutorProtocol.formatGame(10, 1000, null));
         assertThrows(IllegalArgumentException.class, () -> NativeExecutorProtocol.formatFrame(-1, 16.6f));
         assertThrows(IllegalArgumentException.class, () -> NativeExecutorProtocol.formatFrame(10, -1.0f));
         assertThrows(IllegalArgumentException.class, () -> NativeExecutorProtocol.formatThermal(Float.NaN, 0));
