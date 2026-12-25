@@ -32,7 +32,7 @@ public final class SurfaceFlingerLatencyParser {
 
         String[] lines = listOutput.split("\\r?\\n");
         for (String raw : lines) {
-            String line = raw.trim();
+            String line = unwrapLayerLine(raw);
             if (line.isEmpty() || shouldSkipLayer(line) || !containsPackageLayer(line, needle)) {
                 continue;
             }
@@ -40,6 +40,8 @@ public final class SurfaceFlingerLatencyParser {
                 blastSurfaceViews.add(line);
             } else if (line.startsWith("SurfaceView[")) {
                 surfaceViews.add(line);
+            } else if (line.startsWith(needle)) {
+                appWindows.add(0, line);
             } else {
                 appWindows.add(line);
             }
@@ -116,6 +118,23 @@ public final class SurfaceFlingerLatencyParser {
         return sorted.get(index);
     }
 
+    private static String unwrapLayerLine(String raw) {
+        String line = raw.trim();
+        if (line.startsWith("RequestedLayerState{") && line.endsWith("}")) {
+            line = line.substring("RequestedLayerState{".length(), line.length() - 1).trim();
+            int cut = line.length();
+            String[] suffixes = {" parentId=", " relativeParentId=", " z=", " layerStack="};
+            for (String suffix : suffixes) {
+                int index = line.indexOf(suffix);
+                if (index > 0 && index < cut) {
+                    cut = index;
+                }
+            }
+            line = line.substring(0, cut).trim();
+        }
+        return line;
+    }
+
     private static boolean shouldSkipLayer(String line) {
         return line.startsWith("Background for ")
                 || line.startsWith("Bounds for ")
@@ -125,7 +144,11 @@ public final class SurfaceFlingerLatencyParser {
                 || line.startsWith("BBQWrapper")
                 || line.startsWith("Wallpaper")
                 || line.startsWith("Task=")
-                || line.startsWith("Input Consumer");
+                || line.startsWith("Input Consumer")
+                || line.startsWith("ActivityRecord{")
+                || line.startsWith("Surface(name=")
+                || line.contains("ActivityRecordInputSink ")
+                || line.contains("animation-leash");
     }
 
     private static boolean containsPackageLayer(String line, String needle) {

@@ -33,6 +33,29 @@ public class SurfaceFlingerLatencyParserTest {
     }
 
     @Test
+    public void unwrapsAndroid15RequestedLayerStateAndSkipsInputSinks() {
+        String listOutput = String.join("\n",
+                "RequestedLayerState{SurfaceView[com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity]@0(BLAST)#1007 parentId=1006}",
+                "RequestedLayerState{SurfaceView[com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity]@0#1006 parentId=1005 relativeParentId=1004 z=-2}",
+                "RequestedLayerState{Bounds for - com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity@0#1005 parentId=1004}",
+                "RequestedLayerState{Surface(name=c1ac8d6 com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity)/@0xf56dc0b - animation-leash of starting_reveal#1013}",
+                "RequestedLayerState{Background for SurfaceView[com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity]@0#1008 parentId=1006 relativeParentId=1004 z=-2147483648}",
+                "RequestedLayerState{com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity$_28524#1004 parentId=1000}",
+                "RequestedLayerState{6466311 ActivityRecordInputSink com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity#998 parentId=990 z=-2147483648}",
+                "RequestedLayerState{ActivityRecord{114f277 u0 com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity t22}#990 parentId=989}",
+                "RequestedLayerState{c1ac8d6 com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity#1000 parentId=990}"
+        );
+
+        List<String> candidates = SurfaceFlingerLatencyParser.selectCandidateLayers(listOutput, "com.aligames.sgzzlb");
+        assertEquals(List.of(
+                "SurfaceView[com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity]@0(BLAST)#1007",
+                "SurfaceView[com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity]@0#1006",
+                "com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity$_28524#1004",
+                "c1ac8d6 com.aligames.sgzzlb/com.ejoy2dx.s3client.S3Activity#1000"
+        ), candidates);
+    }
+
+    @Test
     public void anchorsFirstSampleAndEmitsOnlySubsequentValidDeltas() {
         String initial = String.join("\n",
                 "16666666",
