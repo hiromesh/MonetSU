@@ -22,4 +22,5 @@ public class ServerConstants {
     public static final int BINDER_TRANSACTION_SCHEDULER_INSPECT_GOS = 10022;
     public static final int BINDER_TRANSACTION_SCHEDULER_SET_GOS_ENABLED = 10023;
     public static final int BINDER_TRANSACTION_SCHEDULER_RESTORE_ALL = 10024;
+    public static final int BINDER_TRANSACTION_SCHEDULER_REPORT_FRAME = 10025;
 }

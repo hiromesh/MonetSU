@@ -67,27 +67,35 @@ public class SchedulerControllerTest {
     }
 
     @Test
-    public void disabledSchedulerDoesNotMutateGosOrExecutor() {
-        controller.onForegroundChanged(1001, 10100, true);
-        SchedulerStatus status = controller.statusSnapshot();
-        assertEquals(SchedulerState.IDLE, status.state);
+    public void nonGameAppGetsFixedNormalLaunchBoost() {
+        controller.onForegroundChanged(1001, 10200, true);
+        SchedulerStatus boosting = controller.statusSnapshot();
+        assertEquals(SchedulerState.LAUNCH_BOOST, boosting.state);
+        assertFalse(boosting.isGame);
+        assertEquals(NORMAL_PKG, boosting.activePackage);
         assertEquals(STATE_DEFAULT, gosPort.state);
-        assertEquals(0, executorPort.applyProfileCalls);
+        assertEquals(1, executorPort.launchBoostCalls);
+
+        clock.advance(SchedulerConfig.NORMAL_BOOST_MS - 1);
+        assertEquals(SchedulerState.LAUNCH_BOOST, controller.statusSnapshot().state);
+        clock.advance(1);
+        assertEquals(SchedulerState.IDLE, controller.statusSnapshot().state);
+        assertTrue(executorPort.restoreCalls >= 1);
     }
 
     @Test
     public void gameLifecycleDisablesAndRestoresGosAndExecutor() {
-        enableGameProfile(true);
+        markGame(GAME_PKG);
         controller.onForegroundChanged(2001, 10100, true);
 
         SchedulerStatus active = controller.statusSnapshot();
         assertEquals(SchedulerState.GAME_ACTIVE, active.state);
+        assertTrue(active.isGame);
         assertEquals(GAME_PKG, active.activePackage);
         assertEquals(STATE_DISABLED_USER, gosPort.state);
         assertEquals(Integer.valueOf(STATE_DEFAULT), active.gosSavedState);
         assertTrue(active.gosManagedDisabled);
-        assertEquals(1, executorPort.applyProfileCalls);
-        assertFalse(executorPort.lastThermalGuard);
+        assertEquals(1, executorPort.applyGameCalls);
 
         // 非当前前台进程的退出事件不能破坏当前托管状态。
         controller.onForegroundChanged(9999, 10200, false);
@@ -96,6 +104,7 @@ public class SchedulerControllerTest {
         controller.onProcessDied(2001, 10100);
         SchedulerStatus restored = controller.statusSnapshot();
         assertEquals(SchedulerState.IDLE, restored.state);
+        assertFalse(restored.isGame);
         assertEquals(STATE_DEFAULT, gosPort.state);
         assertNull(restored.gosSavedState);
         assertFalse(restored.gosManagedDisabled);
@@ -103,14 +112,13 @@ public class SchedulerControllerTest {
     }
 
     @Test
-    public void thermalGuardUsesHysteresisAndSystemThermalStatus() {
-        enableGameProfile(false);
+    public void thermalGuardUsesFixedHysteresisAndSystemThermalStatus() {
+        markGame(GAME_PKG);
         controller.onForegroundChanged(3001, 10100, true);
         assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
 
-        controller.reportThermal(42.0f, 0);
+        controller.reportThermal(SchedulerConfig.GAME_SOFT_LIMIT_C, 0);
         assertEquals(SchedulerState.THERMAL_GUARD, controller.statusSnapshot().state);
-        assertTrue(executorPort.lastThermalGuard);
 
         // 温度处于回滞区间内时保持 THERMAL_GUARD。
         controller.reportThermal(40.0f, 0);
@@ -120,30 +128,13 @@ public class SchedulerControllerTest {
         controller.reportThermal(37.0f, 1);
         assertEquals(SchedulerState.THERMAL_GUARD, controller.statusSnapshot().state);
 
-        controller.reportThermal(39.0f, 0);
+        controller.reportThermal(SchedulerConfig.GAME_RESUME_C, 0);
         assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
-        assertFalse(executorPort.lastThermalGuard);
     }
 
     @Test
-    public void launchBoostExpiresAndScreenOffRestores() {
-        SchedulerConfig config = new SchedulerConfig();
-        config.enabled = true;
-        config.launchBoostEnabled = true;
-        config.launchBoostDurationMs = 450;
-        controller.updateConfigFromJson(SchedulerConfigManager.serialize(config));
-
-        controller.onForegroundChanged(4001, 10200, true);
-        assertEquals(SchedulerState.LAUNCH_BOOST, controller.statusSnapshot().state);
-        assertEquals(1, executorPort.launchBoostCalls);
-
-        clock.advance(449);
-        assertEquals(SchedulerState.LAUNCH_BOOST, controller.statusSnapshot().state);
-        clock.advance(1);
-        assertEquals(SchedulerState.IDLE, controller.statusSnapshot().state);
-        assertTrue(executorPort.restoreCalls >= 1);
-
-        enableGameProfile(true);
+    public void screenOffRestoresAndScreenOnReevaluatesGameRule() {
+        markGame(GAME_PKG);
         controller.onForegroundChanged(5001, 10100, true);
         assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
         assertEquals(STATE_DISABLED_USER, gosPort.state);
@@ -158,8 +149,26 @@ public class SchedulerControllerTest {
     }
 
     @Test
+    public void updatingGameListReevaluatesActiveForeground() {
+        controller.onForegroundChanged(5501, 10100, true);
+        assertEquals(SchedulerState.LAUNCH_BOOST, controller.statusSnapshot().state);
+        assertFalse(controller.statusSnapshot().isGame);
+
+        markGame(GAME_PKG);
+        assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
+        assertTrue(controller.statusSnapshot().isGame);
+        assertEquals(STATE_DISABLED_USER, gosPort.state);
+
+        SchedulerConfig cleared = new SchedulerConfig();
+        controller.updateConfigFromJson(SchedulerConfigManager.serialize(cleared));
+        assertEquals(SchedulerState.LAUNCH_BOOST, controller.statusSnapshot().state);
+        assertFalse(controller.statusSnapshot().isGame);
+        assertEquals(STATE_DEFAULT, gosPort.state);
+    }
+
+    @Test
     public void failedGosRestorePreservesSavedStateAndError() {
-        enableGameProfile(true);
+        markGame(GAME_PKG);
         controller.onForegroundChanged(6001, 10100, true);
         assertTrue(controller.statusSnapshot().gosManagedDisabled);
 
@@ -171,15 +180,51 @@ public class SchedulerControllerTest {
         assertNotNull(status.lastError);
     }
 
-    private void enableGameProfile(boolean disableGos) {
+    @Test
+    public void forwardsTelemetrySamplesAndClosesOnShutdown() {
+        markGame(GAME_PKG);
+        controller.onForegroundChanged(7001, 10100, true);
+        controller.reportFrameSample(7001, 21.7f);
+        controller.reportThermal(40.5f, 0);
+
+        SchedulerStatus status = controller.statusSnapshot();
+        assertEquals(1, executorPort.frameSamples);
+        assertEquals(1, executorPort.thermalReports);
+        assertEquals("{\"clusters\":\"4\"}", status.topologyJson);
+        assertEquals("{\"uclamp\":\"256\"}", status.telemetryJson);
+
+        controller.shutdown();
+        assertTrue(executorPort.closed);
+        assertEquals(STATE_DEFAULT, gosPort.state);
+        assertTrue(executorPort.restoreCalls >= 1);
+    }
+
+    @Test
+    public void thermalStatusOnlyAndStateListenerWorkWithoutFakeTemperature() {
+        List<SchedulerState> seenStates = new ArrayList<>();
+        controller.setStateListener((state, interactive, pid, pkg) -> seenStates.add(state));
+
+        markGame(GAME_PKG);
+        controller.onForegroundChanged(8001, 10100, true);
+        controller.reportThermalStatus(1);
+        SchedulerStatus guarded = controller.statusSnapshot();
+        assertEquals(SchedulerState.THERMAL_GUARD, guarded.state);
+        assertNull(guarded.lastTemperatureC);
+        assertEquals(1, executorPort.thermalStatusReports);
+
+        controller.reportThermalStatus(0);
+        assertEquals(SchedulerState.GAME_ACTIVE, controller.statusSnapshot().state);
+
+        controller.onScreenInteractiveChanged(false);
+        assertEquals(SchedulerState.SCREEN_OFF, controller.statusSnapshot().state);
+        assertTrue(seenStates.contains(SchedulerState.GAME_ACTIVE));
+        assertTrue(seenStates.contains(SchedulerState.THERMAL_GUARD));
+        assertTrue(seenStates.contains(SchedulerState.SCREEN_OFF));
+    }
+
+    private void markGame(String packageName) {
         SchedulerConfig config = new SchedulerConfig();
-        config.enabled = true;
-        SchedulerConfig.AppProfile profile = new SchedulerConfig.AppProfile();
-        profile.mode = SchedulerConfig.Mode.PERFORMANCE;
-        profile.softLimitC = 42.0f;
-        profile.resumeC = 39.0f;
-        profile.disableGos = disableGos;
-        config.apps.put(GAME_PKG, profile);
+        config.gamePackages.add(packageName);
         controller.updateConfigFromJson(SchedulerConfigManager.serialize(config));
     }
 
@@ -213,9 +258,12 @@ public class SchedulerControllerTest {
 
     private static final class RecordingExecutorPort implements ExecutorPort {
         int launchBoostCalls;
-        int applyProfileCalls;
+        int applyGameCalls;
         int restoreCalls;
-        boolean lastThermalGuard;
+        int frameSamples;
+        int thermalReports;
+        int thermalStatusReports;
+        boolean closed;
 
         @Override
         public boolean isAvailable() {
@@ -223,19 +271,48 @@ public class SchedulerControllerTest {
         }
 
         @Override
-        public void applyLaunchBoost(int pid, int uid, int durationMs) {
+        public void applyLaunchBoost(int pid, int uid) {
             launchBoostCalls++;
         }
 
         @Override
-        public void applyProfile(int pid, int uid, String packageName, SchedulerConfig.AppProfile profile, boolean thermalGuard) {
-            applyProfileCalls++;
-            lastThermalGuard = thermalGuard;
+        public void applyGame(int pid, int uid, String packageName) {
+            applyGameCalls++;
+        }
+
+        @Override
+        public void reportFrame(int pid, float frameMs) {
+            frameSamples++;
+        }
+
+        @Override
+        public void reportThermal(float tempC, int thermalStatus) {
+            thermalReports++;
+        }
+
+        @Override
+        public void reportThermalStatus(int thermalStatus) {
+            thermalStatusReports++;
+        }
+
+        @Override
+        public String queryTopologyJson() {
+            return "{\"clusters\":\"4\"}";
+        }
+
+        @Override
+        public String queryTelemetryJson() {
+            return "{\"uclamp\":\"256\"}";
         }
 
         @Override
         public void restoreAll() {
             restoreCalls++;
+        }
+
+        @Override
+        public void close() {
+            closed = true;
         }
     }
 

@@ -1,0 +1,169 @@
+#include "sched_algo.h"
+
+#include <math.h>
+
+static int clamp_int(int value, int low, int high) {
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+}
+
+static float clamp_float(float value, float low, float high) {
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+}
+
+void sched_algo_reset(SchedAlgoState *state) {
+    state->uclamp_min = 0;
+    state->thermal_guard = 0;
+    state->cflm_step_index = 0;
+    state->jank_streak = 0;
+    state->boost_active = 0;
+}
+
+void sched_algo_step_game(SchedAlgoState *state, const SchedAlgoInput *input, SchedAlgoOutput *out) {
+    const int max_step = input->freq_step_count > 0 ? input->freq_step_count - 1 : 0;
+
+    // 外环：系统热状态与双阈值温度回滞优先于游戏性能需求。
+    if (!state->thermal_guard) {
+        if (input->thermal_status > 0 || input->temp_c >= SCHED_GAME_SOFT_LIMIT_C) {
+            state->thermal_guard = 1;
+        }
+    } else if (input->thermal_status == 0 && input->temp_c <= SCHED_GAME_RESUME_C) {
+        state->thermal_guard = 0;
+    }
+
+    float normalized_error = 0.0f;
+    if (input->has_frame_sample) {
+        const float target_ms = 1000.0f / (static_cast<float>(SCHED_GAME_TARGET_FPS) - SCHED_GAME_MARGIN_FPS);
+        float stall_ms = 0.0f;
+        if (input->last_frame_ts_ms > 0 && input->now_ms > input->last_frame_ts_ms) {
+            stall_ms = static_cast<float>(input->now_ms - input->last_frame_ts_ms);
+        }
+        const float effective_ms = input->last_frame_ms > stall_ms ? input->last_frame_ms : stall_ms;
+        normalized_error = (effective_ms / target_ms) - 1.0f;
+    }
+
+    if (state->thermal_guard) {
+        state->boost_active = 0;
+        state->jank_streak = 0;
+        state->cflm_step_index = clamp_int(state->cflm_step_index + 1, 0, max_step);
+        const int thermal_cap = static_cast<int>(SCHED_GAME_MAX_UCLAMP_MIN * 0.6f);
+        if (state->uclamp_min > thermal_cap) {
+            state->uclamp_min = thermal_cap;
+        } else if (state->uclamp_min > 0) {
+            state->uclamp_min = clamp_int(state->uclamp_min - 24, 0, thermal_cap);
+        }
+        out->uclamp_min = state->uclamp_min;
+        out->request_boost = 0;
+        out->thermal_guard = 1;
+        out->cflm_step_index = state->cflm_step_index;
+        out->next_poll_ms = 100;
+        out->normalized_error = normalized_error;
+        return;
+    }
+
+    if (state->cflm_step_index > 0) {
+        state->cflm_step_index--;
+    }
+
+    if (!input->has_frame_sample) {
+        state->boost_active = 0;
+        state->jank_streak = 0;
+        out->uclamp_min = state->uclamp_min;
+        out->request_boost = 0;
+        out->thermal_guard = 0;
+        out->cflm_step_index = state->cflm_step_index;
+        out->next_poll_ms = 500;
+        out->normalized_error = 0.0f;
+        return;
+    }
+
+    const float util = clamp_float(input->util_max, 0.0f, 1.0f);
+    int next_poll_ms = 500;
+
+    if (fabsf(normalized_error) <= SCHED_GAME_DEADZONE) {
+        state->jank_streak = 0;
+        state->boost_active = 0;
+    } else if (normalized_error > SCHED_GAME_DEADZONE) {
+        next_poll_ms = 100;
+        if (util >= 0.55f || normalized_error > 0.25f) {
+            const int delta = static_cast<int>(ceilf(SCHED_GAME_K_UP * normalized_error));
+            state->uclamp_min = clamp_int(state->uclamp_min + delta, 0, SCHED_GAME_MAX_UCLAMP_MIN);
+            state->jank_streak++;
+            state->boost_active = (state->jank_streak >= 2 && normalized_error > 0.15f) ? 1 : 0;
+        } else {
+            // 等待锁、IO 或网络造成的掉帧不抬高频率。
+            state->jank_streak = 0;
+            state->boost_active = 0;
+        }
+    } else {
+        state->jank_streak = 0;
+        state->boost_active = 0;
+        const int delta = static_cast<int>(floorf(SCHED_GAME_K_DOWN * normalized_error));
+        state->uclamp_min = clamp_int(state->uclamp_min + (delta < 0 ? delta : -1), 0, SCHED_GAME_MAX_UCLAMP_MIN);
+    }
+
+    out->uclamp_min = state->uclamp_min;
+    out->request_boost = state->boost_active;
+    out->thermal_guard = 0;
+    out->cflm_step_index = state->cflm_step_index;
+    out->next_poll_ms = next_poll_ms;
+    out->normalized_error = normalized_error;
+}
+
+uint64_t sched_compute_game_affinity_mask(uint64_t top_app_mask, uint64_t little_mask,
+                                          uint64_t prime_mask, int heavy_migration) {
+    if (top_app_mask == 0) {
+        return 0;
+    }
+    const uint64_t desired = (heavy_migration && prime_mask != 0)
+            ? prime_mask
+            : (top_app_mask & ~little_mask);
+    // 严格与 top-app cpuset 取交集，避免 sched_setaffinity 返回 EINVAL。
+    return desired & top_app_mask;
+}
+
+uint64_t sched_select_top_cores_mask(const uint64_t *thread_masks, int count) {
+    if (thread_masks == nullptr || count <= 0) {
+        return 0;
+    }
+    int unique_count = 0;
+    uint64_t unique_masks[16] = {};
+    int unique_hits[16] = {};
+
+    for (int i = 0; i < count; ++i) {
+        const uint64_t mask = thread_masks[i];
+        if (mask == 0) continue;
+        int found = -1;
+        for (int j = 0; j < unique_count; ++j) {
+            if (unique_masks[j] == mask) {
+                found = j;
+                break;
+            }
+        }
+        if (found >= 0) {
+            unique_hits[found]++;
+        } else if (unique_count < 16) {
+            unique_masks[unique_count] = mask;
+            unique_hits[unique_count] = 1;
+            unique_count++;
+        }
+    }
+
+    if (unique_count == 0) return 0;
+    if (unique_count == 1) return unique_masks[0];
+
+    int mode_index = 0;
+    for (int i = 1; i < unique_count; ++i) {
+        if (unique_hits[i] > unique_hits[mode_index]) {
+            mode_index = i;
+        }
+    }
+    uint64_t focused = 0;
+    for (int i = 0; i < unique_count; ++i) {
+        if (i != mode_index) focused |= unique_masks[i];
+    }
+    return focused != 0 ? focused : unique_masks[mode_index];
+}

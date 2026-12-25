@@ -5,6 +5,11 @@ import android.content.pm.PackageManager;
 import java.util.List;
 
 public final class SchedulerController {
+    @FunctionalInterface
+    public interface StateListener {
+        void onStateChanged(SchedulerState state, boolean screenInteractive, int activePid, String activePackage);
+    }
+
     private final SchedulerConfigManager configManager;
     private final GosPort gosPort;
     private final ExecutorPort executorPort;
@@ -25,6 +30,7 @@ public final class SchedulerController {
     private long updatedAtMs;
     private Object pendingBoostToken;
     private long boostGeneration;
+    private StateListener stateListener;
 
     public SchedulerController(
             SchedulerConfigManager configManager,
@@ -43,110 +49,199 @@ public final class SchedulerController {
         this.updatedAtMs = clock.nowMs();
     }
 
-    public synchronized void onForegroundChanged(int pid, int uid, boolean foreground) {
-        SchedulerConfig config = configManager.snapshot();
-        if (foreground) {
-            activePid = pid;
-            activeUid = uid;
-            activePackage = resolvePreferredPackage(uid, config);
-            if (!config.enabled || !screenInteractive) {
-                updatedAtMs = clock.nowMs();
+    public void setStateListener(StateListener listener) {
+        SchedulerState snapshotState;
+        boolean snapshotInteractive;
+        int snapshotPid;
+        String snapshotPackage;
+        synchronized (this) {
+            this.stateListener = listener;
+            snapshotState = state;
+            snapshotInteractive = screenInteractive;
+            snapshotPid = activePid;
+            snapshotPackage = activePackage;
+        }
+        if (listener != null) {
+            listener.onStateChanged(snapshotState, snapshotInteractive, snapshotPid, snapshotPackage);
+        }
+    }
+
+    public synchronized void recordError(String message) {
+        this.lastError = message;
+        this.updatedAtMs = clock.nowMs();
+    }
+
+    public void onForegroundChanged(int pid, int uid, boolean foreground) {
+        StateSnapshot notify;
+        synchronized (this) {
+            SchedulerConfig config = configManager.snapshot();
+            if (foreground) {
+                activePid = pid;
+                activeUid = uid;
+                activePackage = resolvePreferredPackage(uid, config);
+                if (!screenInteractive) {
+                    updatedAtMs = clock.nowMs();
+                    return;
+                }
+                evaluateForegroundLocked(config);
+                notify = captureNotifyLocked();
+            } else {
+                boolean matchesActive = (activePid > 0 && pid == activePid && uid == activeUid)
+                        || (activePid <= 0 && uid == activeUid);
+                if (!matchesActive) {
+                    return;
+                }
+                clearActiveForegroundLocked();
+                if (state == SchedulerState.GAME_ACTIVE
+                        || state == SchedulerState.THERMAL_GUARD
+                        || state == SchedulerState.LAUNCH_BOOST) {
+                    restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
+                } else {
+                    updatedAtMs = clock.nowMs();
+                }
+                notify = captureNotifyLocked();
+            }
+        }
+        dispatchState(notify);
+    }
+
+    public void onProcessDied(int pid, int uid) {
+        StateSnapshot notify;
+        synchronized (this) {
+            if (pid != activePid || uid != activeUid) {
                 return;
             }
-            evaluateForegroundLocked(config);
-            return;
+            clearActiveForegroundLocked();
+            if (state == SchedulerState.GAME_ACTIVE
+                    || state == SchedulerState.THERMAL_GUARD
+                    || state == SchedulerState.LAUNCH_BOOST) {
+                restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
+            } else {
+                updatedAtMs = clock.nowMs();
+            }
+            notify = captureNotifyLocked();
         }
-        boolean matchesActive = (activePid > 0 && pid == activePid && uid == activeUid)
-                || (activePid <= 0 && uid == activeUid);
-        if (!matchesActive) {
-            return;
-        }
-        clearActiveForegroundLocked();
-        if (state == SchedulerState.GAME_ACTIVE
-                || state == SchedulerState.THERMAL_GUARD
-                || state == SchedulerState.LAUNCH_BOOST) {
-            restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
-        } else {
-            updatedAtMs = clock.nowMs();
-        }
+        dispatchState(notify);
     }
 
-    public synchronized void onProcessDied(int pid, int uid) {
-        if (pid != activePid || uid != activeUid) {
-            return;
+    public void onScreenInteractiveChanged(boolean interactive) {
+        StateSnapshot notify;
+        synchronized (this) {
+            if (screenInteractive == interactive) {
+                return;
+            }
+            screenInteractive = interactive;
+            if (!interactive) {
+                restoreLocked(SchedulerState.SCREEN_OFF);
+            } else {
+                if (state == SchedulerState.SCREEN_OFF) {
+                    state = SchedulerState.IDLE;
+                }
+                SchedulerConfig config = configManager.snapshot();
+                if (activeUid > 0) {
+                    activePackage = resolvePreferredPackage(activeUid, config);
+                    evaluateForegroundLocked(config);
+                } else {
+                    updatedAtMs = clock.nowMs();
+                }
+            }
+            notify = captureNotifyLocked();
         }
-        clearActiveForegroundLocked();
-        if (state == SchedulerState.GAME_ACTIVE
-                || state == SchedulerState.THERMAL_GUARD
-                || state == SchedulerState.LAUNCH_BOOST) {
-            restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
-        } else {
-            updatedAtMs = clock.nowMs();
-        }
+        dispatchState(notify);
     }
 
-    public synchronized void onScreenInteractiveChanged(boolean interactive) {
-        if (screenInteractive == interactive) {
-            return;
-        }
-        screenInteractive = interactive;
-        if (!interactive) {
-            restoreLocked(SchedulerState.SCREEN_OFF);
-            return;
-        }
-        if (state == SchedulerState.SCREEN_OFF) {
-            state = SchedulerState.IDLE;
-        }
-        SchedulerConfig config = configManager.snapshot();
-        if (config.enabled && activeUid > 0) {
-            activePackage = resolvePreferredPackage(activeUid, config);
-            evaluateForegroundLocked(config);
-        } else {
-            updatedAtMs = clock.nowMs();
-        }
-    }
-
-    public synchronized void reportThermal(float temperatureC, int reportedThermalStatus) {
+    public void reportThermal(float temperatureC, int reportedThermalStatus) {
         if (!Float.isFinite(temperatureC)) {
             throw new IllegalArgumentException("温度值必须为有限数值");
         }
         if (reportedThermalStatus < 0) {
             throw new IllegalArgumentException("thermal_status 不能为负数");
         }
-        this.lastTemperatureC = temperatureC;
-        this.thermalStatus = reportedThermalStatus;
-        this.updatedAtMs = clock.nowMs();
+        StateSnapshot notify;
+        synchronized (this) {
+            this.lastTemperatureC = temperatureC;
+            this.thermalStatus = reportedThermalStatus;
+            this.updatedAtMs = clock.nowMs();
+            if (executorPort.isAvailable()) {
+                try {
+                    executorPort.reportThermal(temperatureC, reportedThermalStatus);
+                } catch (RuntimeException error) {
+                    lastError = error.getMessage();
+                }
+            }
+            evaluateThermalTransitionLocked(reportedThermalStatus, temperatureC);
+            notify = captureNotifyLocked();
+        }
+        dispatchState(notify);
+    }
 
+    public void reportThermalStatus(int reportedThermalStatus) {
+        if (reportedThermalStatus < 0) {
+            throw new IllegalArgumentException("thermal_status 不能为负数");
+        }
+        StateSnapshot notify;
+        synchronized (this) {
+            this.thermalStatus = reportedThermalStatus;
+            this.updatedAtMs = clock.nowMs();
+            if (executorPort.isAvailable()) {
+                try {
+                    if (lastTemperatureC != null) {
+                        executorPort.reportThermal(lastTemperatureC, reportedThermalStatus);
+                    } else {
+                        executorPort.reportThermalStatus(reportedThermalStatus);
+                    }
+                } catch (RuntimeException error) {
+                    lastError = error.getMessage();
+                }
+            }
+            evaluateThermalTransitionLocked(reportedThermalStatus, lastTemperatureC);
+            notify = captureNotifyLocked();
+        }
+        dispatchState(notify);
+    }
+
+    private void evaluateThermalTransitionLocked(int reportedThermalStatus, Float temperatureC) {
         if (state != SchedulerState.GAME_ACTIVE && state != SchedulerState.THERMAL_GUARD) {
             return;
         }
         SchedulerConfig config = configManager.snapshot();
-        SchedulerConfig.AppProfile profile = activePackage == null ? null : config.apps.get(activePackage);
-        if (profile == null || profile.mode == SchedulerConfig.Mode.OFF) {
+        if (activePackage == null || !config.gamePackages.contains(activePackage)) {
             restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
             return;
         }
-        if (state == SchedulerState.GAME_ACTIVE
-                && (reportedThermalStatus > 0 || temperatureC >= profile.softLimitC)) {
+        boolean hot = reportedThermalStatus > 0
+                || (temperatureC != null && temperatureC >= SchedulerConfig.GAME_SOFT_LIMIT_C);
+        boolean cooled = reportedThermalStatus == 0
+                && (temperatureC == null || temperatureC <= SchedulerConfig.GAME_RESUME_C);
+        if (state == SchedulerState.GAME_ACTIVE && hot) {
             state = SchedulerState.THERMAL_GUARD;
-            applyExecutorProfileLocked(profile, true);
-        } else if (state == SchedulerState.THERMAL_GUARD
-                && reportedThermalStatus == 0 && temperatureC <= profile.resumeC) {
+            String execError = applyGameExecutorLocked();
+            if (execError != null) {
+                lastError = execError;
+            }
+        } else if (state == SchedulerState.THERMAL_GUARD && cooled) {
             state = SchedulerState.GAME_ACTIVE;
-            applyExecutorProfileLocked(profile, false);
+            String execError = applyGameExecutorLocked();
+            if (execError != null) {
+                lastError = execError;
+            }
         }
     }
 
-    public synchronized SchedulerConfig updateConfigFromJson(String json) {
-        SchedulerConfig saved = configManager.updateFromJson(json);
-        if (!saved.enabled) {
-            restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
-        } else if (screenInteractive && activeUid > 0) {
-            activePackage = resolvePreferredPackage(activeUid, saved);
-            evaluateForegroundLocked(saved);
-        } else {
-            updatedAtMs = clock.nowMs();
+    public SchedulerConfig updateConfigFromJson(String json) {
+        SchedulerConfig saved;
+        StateSnapshot notify;
+        synchronized (this) {
+            saved = configManager.updateFromJson(json);
+            if (screenInteractive && activeUid > 0) {
+                activePackage = resolvePreferredPackage(activeUid, saved);
+                evaluateForegroundLocked(saved);
+            } else {
+                updatedAtMs = clock.nowMs();
+            }
+            notify = captureNotifyLocked();
         }
+        dispatchState(notify);
         return saved;
     }
 
@@ -154,8 +249,37 @@ public final class SchedulerController {
         return configManager.toJson();
     }
 
-    public synchronized void restoreAll() {
-        restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
+    public synchronized void reportFrameSample(int pid, float frameMs) {
+        if (pid <= 0 || !Float.isFinite(frameMs) || frameMs < 0.0f) {
+            throw new IllegalArgumentException("帧样本参数非法");
+        }
+        if (executorPort.isAvailable()) {
+            try {
+                executorPort.reportFrame(pid, frameMs);
+            } catch (RuntimeException error) {
+                lastError = error.getMessage();
+            }
+        }
+        updatedAtMs = clock.nowMs();
+    }
+
+    public void restoreAll() {
+        StateSnapshot notify;
+        synchronized (this) {
+            restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
+            notify = captureNotifyLocked();
+        }
+        dispatchState(notify);
+    }
+
+    public void shutdown() {
+        StateSnapshot notify;
+        synchronized (this) {
+            restoreLocked(screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF);
+            executorPort.close();
+            notify = captureNotifyLocked();
+        }
+        dispatchState(notify);
     }
 
     public synchronized int setGosEnabled(boolean enabled) {
@@ -185,13 +309,22 @@ public final class SchedulerController {
         SchedulerConfig config = configManager.snapshot();
         SchedulerStatus status = new SchedulerStatus();
         status.state = state;
-        status.enabled = config.enabled;
+        status.isGame = activePackage != null && config.gamePackages.contains(activePackage);
         status.activePackage = activePackage;
         status.activePid = activePid;
         status.activeUid = activeUid;
         status.screenInteractive = screenInteractive;
         status.serverUid = serverUid;
         status.nativeExecutorAvailable = executorPort.isAvailable();
+        status.topologyJson = executorPort.queryTopologyJson();
+        if (status.nativeExecutorAvailable) {
+            try {
+                status.telemetryJson = executorPort.queryTelemetryJson();
+            } catch (RuntimeException error) {
+                status.telemetryJson = null;
+                lastError = error.getMessage();
+            }
+        }
         try {
             status.gosEnabledState = gosPort.readEnabledState(0);
         } catch (RuntimeException error) {
@@ -209,14 +342,13 @@ public final class SchedulerController {
 
     private void evaluateForegroundLocked(SchedulerConfig config) {
         cancelBoostLocked();
-        String transitionError = null;
-        SchedulerConfig.AppProfile profile = activePackage == null ? null : config.apps.get(activePackage);
-        if (profile != null && profile.mode != SchedulerConfig.Mode.OFF) {
-            transitionError = profile.disableGos ? ensureGosDisabledLocked() : restoreGosIfManagedLocked();
+        String transitionError;
+        if (activePackage != null && config.gamePackages.contains(activePackage)) {
+            transitionError = ensureGosDisabledLocked();
             boolean enterThermalGuard = thermalStatus > 0
-                    || (lastTemperatureC != null && lastTemperatureC >= profile.softLimitC);
+                    || (lastTemperatureC != null && lastTemperatureC >= SchedulerConfig.GAME_SOFT_LIMIT_C);
             state = enterThermalGuard ? SchedulerState.THERMAL_GUARD : SchedulerState.GAME_ACTIVE;
-            String execError = applyExecutorProfileLocked(profile, enterThermalGuard);
+            String execError = applyGameExecutorLocked();
             if (transitionError == null) {
                 transitionError = execError;
             }
@@ -230,12 +362,12 @@ public final class SchedulerController {
         if (transitionError == null) {
             transitionError = execError;
         }
-        if (config.launchBoostEnabled && executorPort.isAvailable()) {
+        if (executorPort.isAvailable()) {
             state = SchedulerState.LAUNCH_BOOST;
             try {
-                executorPort.applyLaunchBoost(activePid, activeUid, config.launchBoostDurationMs);
+                executorPort.applyLaunchBoost(activePid, activeUid);
                 long generation = ++boostGeneration;
-                pendingBoostToken = clock.schedule(() -> onLaunchBoostExpired(generation), config.launchBoostDurationMs);
+                pendingBoostToken = clock.schedule(() -> onLaunchBoostExpired(generation), SchedulerConfig.NORMAL_BOOST_MS);
             } catch (RuntimeException error) {
                 if (transitionError == null) {
                     transitionError = error.getMessage();
@@ -249,28 +381,32 @@ public final class SchedulerController {
         updatedAtMs = clock.nowMs();
     }
 
-    private synchronized void onLaunchBoostExpired(long generation) {
-        if (generation != boostGeneration || state != SchedulerState.LAUNCH_BOOST) {
-            return;
+    private void onLaunchBoostExpired(long generation) {
+        StateSnapshot notify;
+        synchronized (this) {
+            if (generation != boostGeneration || state != SchedulerState.LAUNCH_BOOST) {
+                return;
+            }
+            pendingBoostToken = null;
+            String execError = restoreExecutorLocked();
+            if (execError != null) {
+                lastError = execError;
+            }
+            state = screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF;
+            updatedAtMs = clock.nowMs();
+            notify = captureNotifyLocked();
         }
-        pendingBoostToken = null;
-        String execError = restoreExecutorLocked();
-        if (execError != null) {
-            lastError = execError;
-        }
-        state = screenInteractive ? SchedulerState.IDLE : SchedulerState.SCREEN_OFF;
-        updatedAtMs = clock.nowMs();
+        dispatchState(notify);
     }
 
-    private String applyExecutorProfileLocked(SchedulerConfig.AppProfile profile, boolean thermalGuard) {
+    private String applyGameExecutorLocked() {
         if (!executorPort.isAvailable()) {
             return null;
         }
         try {
-            executorPort.applyProfile(activePid, activeUid, activePackage, profile, thermalGuard);
+            executorPort.applyGame(activePid, activeUid, activePackage);
             return null;
         } catch (RuntimeException error) {
-            lastError = error.getMessage();
             return error.getMessage();
         }
     }
@@ -355,11 +491,39 @@ public final class SchedulerController {
             return null;
         }
         for (String candidate : packages) {
-            SchedulerConfig.AppProfile profile = config.apps.get(candidate);
-            if (profile != null && profile.mode != SchedulerConfig.Mode.OFF) {
+            if (config.gamePackages.contains(candidate)) {
                 return candidate;
             }
         }
         return packages.get(0);
+    }
+
+    private StateSnapshot captureNotifyLocked() {
+        if (stateListener == null) {
+            return null;
+        }
+        return new StateSnapshot(stateListener, state, screenInteractive, activePid, activePackage);
+    }
+
+    private static void dispatchState(StateSnapshot snapshot) {
+        if (snapshot != null) {
+            snapshot.listener.onStateChanged(snapshot.state, snapshot.screenInteractive, snapshot.activePid, snapshot.activePackage);
+        }
+    }
+
+    private static final class StateSnapshot {
+        final StateListener listener;
+        final SchedulerState state;
+        final boolean screenInteractive;
+        final int activePid;
+        final String activePackage;
+
+        StateSnapshot(StateListener listener, SchedulerState state, boolean screenInteractive, int activePid, String activePackage) {
+            this.listener = listener;
+            this.state = state;
+            this.screenInteractive = screenInteractive;
+            this.activePid = activePid;
+            this.activePackage = activePackage;
+        }
     }
 }

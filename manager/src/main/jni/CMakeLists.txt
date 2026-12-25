@@ -29,3 +29,13 @@ if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_custom_command(TARGET libmonetsu.so POST_BUILD
             COMMAND ${CMAKE_STRIP} --remove-section=.comment "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/libmonetsu.so")
 endif ()
+
+add_executable(libmonetsu_sched.so
+        sched_daemon.cpp sched_algo.cpp)
+
+target_link_libraries(libmonetsu_sched.so log m)
+
+if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_custom_command(TARGET libmonetsu_sched.so POST_BUILD
+            COMMAND ${CMAKE_STRIP} --remove-section=.comment "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/libmonetsu_sched.so")
+endif ()

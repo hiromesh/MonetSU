@@ -10,8 +10,8 @@ public final class SchedulerStatus {
     @SerializedName("state")
     public SchedulerState state;
 
-    @SerializedName("enabled")
-    public boolean enabled;
+    @SerializedName("is_game")
+    public boolean isGame;
 
     @SerializedName("active_package")
     public String activePackage;
@@ -30,6 +30,12 @@ public final class SchedulerStatus {
 
     @SerializedName("native_executor_available")
     public boolean nativeExecutorAvailable;
+
+    @SerializedName("topology_json")
+    public String topologyJson;
+
+    @SerializedName("telemetry_json")
+    public String telemetryJson;
 
     @SerializedName("gos_enabled_state")
     public Integer gosEnabledState;

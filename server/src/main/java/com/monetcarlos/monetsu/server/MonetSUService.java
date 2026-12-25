@@ -51,9 +51,11 @@ import com.monetcarlos.monetsu.server.scheduler.ClockPort;
 import com.monetcarlos.monetsu.server.scheduler.ExecutorPort;
 import com.monetcarlos.monetsu.server.scheduler.GosBridge;
 import com.monetcarlos.monetsu.server.scheduler.GosSnapshot;
+import com.monetcarlos.monetsu.server.scheduler.NativeExecutorClient;
 import com.monetcarlos.monetsu.server.scheduler.SchedulerConfig;
 import com.monetcarlos.monetsu.server.scheduler.SchedulerConfigManager;
 import com.monetcarlos.monetsu.server.scheduler.SchedulerController;
+import com.monetcarlos.monetsu.server.scheduler.SystemEventMonitor;
 import com.monetcarlos.monetsu.server.util.HandlerUtil;
 import com.monetcarlos.monetsu.server.util.UserHandleCompat;
 
@@ -88,6 +90,7 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
     private final Handler mainHandler = new Handler(Looper.myLooper());
     private final MonetSUClientManager clientManager;
     private final SchedulerController schedulerController;
+    private final SystemEventMonitor systemEventMonitor;
     private final int managerAppId;
     private final String startupSession = UUID.randomUUID().toString();
     private final Gson gson = new Gson();
@@ -110,14 +113,31 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
         managerAppId = ai.uid;
 
         clientManager = getClientManager();
+        ExecutorPort executor = ExecutorPort.UNAVAILABLE;
+        String executorError = null;
+        try {
+            NativeExecutorClient nativeClient = NativeExecutorClient.tryCreate(
+                    System.getProperty("monetsu.library.path"), OsUtils.getUid());
+            if (nativeClient != null) {
+                executor = nativeClient;
+            }
+        } catch (RuntimeException error) {
+            executorError = error.getMessage();
+            LOGGER.e(error, "Native scheduler executor failed to start");
+            RuntimeLog.add(RuntimeLog.Level.ERROR, "Native scheduler executor failed: " + executorError);
+        }
         schedulerController = new SchedulerController(
                 new SchedulerConfigManager(),
                 new GosBridge(),
-                ExecutorPort.UNAVAILABLE,
+                executor,
                 PackageManagerApis::getPackagesForUidNoThrow,
                 ClockPort.system(),
                 OsUtils.getUid()
         );
+        systemEventMonitor = new SystemEventMonitor(schedulerController);
+        if (executorError != null) {
+            schedulerController.recordError(executorError);
+        }
 
         final String installedApk = ai.sourceDir;
         ApkChangedObservers.start(installedApk, () -> {
@@ -132,6 +152,7 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
         });
 
         BinderSender.register(this, schedulerController);
+        systemEventMonitor.start();
         mainHandler.post(this::sendBinderToManager);
     }
 
@@ -163,7 +184,8 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
     @Override
     public void exit() {
         enforceManagerPermission("exit");
-        schedulerController.restoreAll();
+        systemEventMonitor.close();
+        schedulerController.shutdown();
         RuntimeLog.add("Service stop requested");
         LOGGER.i("exit");
         System.exit(0);
@@ -306,7 +328,8 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
                 || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_REPORT_THERMAL
                 || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_INSPECT_GOS
                 || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_SET_GOS_ENABLED
-                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_RESTORE_ALL) {
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_RESTORE_ALL
+                || code == ServerConstants.BINDER_TRANSACTION_SCHEDULER_REPORT_FRAME) {
             return handleSchedulerTransaction(code, data, reply);
         }
         return super.onTransact(code, data, reply, flags);
@@ -351,6 +374,10 @@ public class MonetSUService extends Service<MonetSUUserServiceManager, MonetSUCl
                 }
                 case ServerConstants.BINDER_TRANSACTION_SCHEDULER_RESTORE_ALL -> {
                     schedulerController.restoreAll();
+                    reply.writeNoException();
+                }
+                case ServerConstants.BINDER_TRANSACTION_SCHEDULER_REPORT_FRAME -> {
+                    schedulerController.reportFrameSample(data.readInt(), data.readFloat());
                     reply.writeNoException();
                 }
                 default -> {

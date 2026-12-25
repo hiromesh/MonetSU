@@ -17,6 +17,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.monetcarlos.monetsu.MonetSUApiConstants
 import com.monetcarlos.monetsu.manager.diagnostics.RuntimeLogsActivity
 import com.monetcarlos.monetsu.manager.freeze.FreezeAppsActivity
+import com.monetcarlos.monetsu.manager.scheduler.SchedulerActivity
 import com.monetcarlos.monetsu.manager.shell.ShellTutorialActivity
 import kotlinx.coroutines.delay
 
@@ -63,6 +64,10 @@ internal fun MainActivity.HomeContent() {
                 startActivity(Intent(this@HomeContent, ShellTutorialActivity::class.java))
             }
             if (running) {
+                Rule()
+                Line(stringResource(R.string.ms_scheduler_title), stringResource(R.string.ms_scheduler_entry_hint)) {
+                    startActivity(Intent(this@HomeContent, SchedulerActivity::class.java))
+                }
                 Rule()
                 Line(stringResource(R.string.ms_freeze_apps), stringResource(R.string.ms_freeze_home_detail)) {
                     startActivity(Intent(this@HomeContent, FreezeAppsActivity::class.java))

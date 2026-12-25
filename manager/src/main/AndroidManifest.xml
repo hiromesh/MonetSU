@@ -86,6 +86,10 @@
             android:theme="@style/MonetSUSecondaryPage"
             android:exported="false" />
         <activity
+            android:name=".scheduler.SchedulerActivity"
+            android:theme="@style/MonetSUSecondaryPage"
+            android:exported="false" />
+        <activity
             android:name=".starter.StarterActivity"
             android:theme="@style/MonetSUSecondaryPage"
             android:label="@string/starter" />
